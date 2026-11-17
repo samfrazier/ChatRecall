@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push cancels the older run for the same branch instead of letting it queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -26,6 +31,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.11", "3.13"]
+        exclude:
+          # macOS minutes cost 10x on private repos; 3.11 is covered on Linux and Windows.
+          - os: macos-latest
+            python-version: "3.11"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
