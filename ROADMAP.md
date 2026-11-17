@@ -1,6 +1,6 @@
 # ChatRecall Roadmap
 
-Status: draft, agreed 2026-11-17. Nothing built yet. Design background is in [docs/design.md](docs/design.md).
+Status: agreed 2026-11-17. Phase 0 and Phase 1 done; Phase 2 next. Design background is in [docs/design.md](docs/design.md).
 
 ## Decisions
 
@@ -41,6 +41,11 @@ Remaining:
 - Duplicate-free inserts using the source app + source ID + a content hash
 
 **Done when:** 10,000 test messages store, reopen and search correctly with no LLM app running.
+
+**Status (2026-11-17): done** (not yet run in CI). `src/chatrecall/core/`: `database.py` (schema v1, WAL, migrations via
+`PRAGMA user_version`), `archive.py` (`sync_conversation` with revisions), `search.py` (FTS5 + BM25, safe query building),
+`paths.py` (per-OS data folder, `CHATRECALL_HOME` override). 50 tests pass locally; the 10,000-message check writes in
+~0.3 s, searches in <1 ms, and re-syncs unchanged chats in ~0.06 s (5 MB database).
 
 ### Phase 2 — Jan importer + CLI
 - Read-only Jan importer: incremental import that only picks up new or changed threads

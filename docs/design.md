@@ -56,7 +56,7 @@ Ollama clients are deferred to a later release (Ollama is a runtime and has no u
 ```
 chatrecall/
 ├── src/chatrecall/
-│   ├── core/          database.py, archive.py, search.py, models.py
+│   ├── core/          database.py, archive.py, search.py, models.py, paths.py  (built in Phase 1)
 │   ├── importers/     jan.py, lmstudio.py  (ollama_clients.py later)
 │   ├── memory/        retriever.py, embeddings.py, summarizer.py, context.py
 │   ├── integrations/  mcp_server.py, cli.py
@@ -88,3 +88,16 @@ Inspect real Jan and LM Studio conversation files to confirm what they contain
 
 **Primary acceptance test:** Install ChatRecall once → use Jan normally → conversations are archived
 automatically → ask Jan to recall something whenever you want.
+
+## Storage design (Phase 1)
+
+- **One write path:** importers call `Archive.sync_conversation(conversation, messages)` with the chat's *current*
+  state in the source app. It's idempotent: re-syncing an unchanged chat changes nothing.
+- **Message slots and revisions:** each message has a `key` (Jan: its stable id; LM Studio: its position). If a slot's
+  text changes, a new revision is saved and the old one gets `superseded_at`. Messages that vanish from the source
+  are superseded, never deleted. A slot that comes back unchanged is restored rather than duplicated.
+- **Metadata vs content:** only role, text and thinking define a revision (`content_hash`); position, model and raw
+  fields are updated in place.
+- **Chats whose source file disappears** keep everything and get `source_deleted_at`; syncing them again clears it.
+- **Search** covers current message text by default; superseded revisions and thinking text are opt-in.
+- **Safety:** every sync is one transaction; migrations run in a transaction and refuse a newer schema.
