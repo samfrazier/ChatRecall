@@ -1,0 +1,340 @@
+{
+  "name": "Multi-version reply",
+  "pinned": false,
+  "createdAt": 1767657600000,
+  "preset": "",
+  "tokenCount": 90,
+  "userLastMessagedAt": 1767657610000,
+  "assistantLastMessagedAt": 1767657615000,
+  "systemPrompt": "",
+  "lastUsedModel": {
+    "identifier": "example/model-4b",
+    "indexedModelIdentifier": "example/model-4b",
+    "instanceLoadTimeConfig": {
+      "fields": [
+        {
+          "key": "llm.load.contextLength",
+          "value": 4096
+        },
+        {
+          "key": "llm.load.llama.flashAttention",
+          "value": true
+        },
+        {
+          "key": "llm.load.numExperts",
+          "value": 0
+        },
+        {
+          "key": "llm.load.offloadKVCacheToGpu",
+          "value": true
+        },
+        {
+          "key": "llm.load.llama.useFp16ForKVCache",
+          "value": false
+        }
+      ]
+    },
+    "instanceOperationTimeConfig": {
+      "fields": []
+    }
+  },
+  "messages": [
+    {
+      "versions": [
+        {
+          "type": "singleStep",
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Name a good beginner houseplant."
+            }
+          ]
+        }
+      ],
+      "currentlySelected": 0
+    },
+    {
+      "versions": [
+        {
+          "type": "multiStep",
+          "role": "assistant",
+          "senderInfo": {
+            "senderName": "example/model-4b"
+          },
+          "steps": [
+            {
+              "type": "contentBlock",
+              "stepIdentifier": "s6a",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "A pothos.",
+                  "tokensCount": 2,
+                  "fromDraftModel": false,
+                  "isStructural": false
+                }
+              ],
+              "defaultShouldIncludeInContext": true,
+              "shouldIncludeInContext": true,
+              "genInfo": {
+                "identifier": "example/model-4b",
+                "indexedModelIdentifier": "example/model-4b",
+                "loadModelConfig": {
+                  "fields": [
+                    {
+                      "key": "llm.load.contextLength",
+                      "value": 4096
+                    },
+                    {
+                      "key": "llm.load.offloadKVCacheToGpu",
+                      "value": true
+                    }
+                  ]
+                },
+                "predictionConfig": {
+                  "fields": [
+                    {
+                      "key": "llm.prediction.temperature",
+                      "value": 0.8
+                    },
+                    {
+                      "key": "llm.prediction.maxPredictedTokens",
+                      "value": {
+                        "checked": false,
+                        "value": 1000
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.topKSampling",
+                      "value": 40
+                    },
+                    {
+                      "key": "llm.prediction.topPSampling",
+                      "value": {
+                        "checked": true,
+                        "value": 0.95
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.minPSampling",
+                      "value": {
+                        "checked": true,
+                        "value": 0.05
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.repeatPenalty",
+                      "value": {
+                        "checked": true,
+                        "value": 1.1
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.stopStrings",
+                      "value": []
+                    },
+                    {
+                      "key": "llm.prediction.tools",
+                      "value": {
+                        "type": "none"
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.reasoning.parsing",
+                      "value": {
+                        "enabled": true,
+                        "startString": "<think>",
+                        "endString": "</think>"
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.promptTemplate",
+                      "value": {
+                        "type": "jinja",
+                        "jinjaPromptTemplate": {
+                          "template": "{{ messages }}"
+                        },
+                        "stopStrings": []
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.contextPrefill",
+                      "value": {
+                        "checked": false,
+                        "value": 0.0
+                      }
+                    }
+                  ]
+                },
+                "stats": {
+                  "stopReason": "eosFound",
+                  "tokensPerSecond": 28.4,
+                  "numGpuLayers": -1,
+                  "timeToFirstTokenSec": 0.31,
+                  "totalTimeSec": 2.2,
+                  "promptTokensCount": 30,
+                  "predictedTokensCount": 60,
+                  "totalTokensCount": 90
+                }
+              }
+            },
+            {
+              "type": "debugInfoBlock",
+              "stepIdentifier": "s6d",
+              "debugInfo": "Conversation naming technique: 'prompt'"
+            }
+          ]
+        },
+        {
+          "type": "multiStep",
+          "role": "assistant",
+          "senderInfo": {
+            "senderName": "example/model-4b"
+          },
+          "steps": [
+            {
+              "type": "contentBlock",
+              "stepIdentifier": "s7a",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "A snake plant: it tolerates low light.",
+                  "tokensCount": 9,
+                  "fromDraftModel": false,
+                  "isStructural": false
+                }
+              ],
+              "defaultShouldIncludeInContext": true,
+              "shouldIncludeInContext": true,
+              "genInfo": {
+                "identifier": "example/model-4b",
+                "indexedModelIdentifier": "example/model-4b",
+                "loadModelConfig": {
+                  "fields": [
+                    {
+                      "key": "llm.load.contextLength",
+                      "value": 4096
+                    },
+                    {
+                      "key": "llm.load.offloadKVCacheToGpu",
+                      "value": true
+                    }
+                  ]
+                },
+                "predictionConfig": {
+                  "fields": [
+                    {
+                      "key": "llm.prediction.temperature",
+                      "value": 0.8
+                    },
+                    {
+                      "key": "llm.prediction.maxPredictedTokens",
+                      "value": {
+                        "checked": false,
+                        "value": 1000
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.topKSampling",
+                      "value": 40
+                    },
+                    {
+                      "key": "llm.prediction.topPSampling",
+                      "value": {
+                        "checked": true,
+                        "value": 0.95
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.minPSampling",
+                      "value": {
+                        "checked": true,
+                        "value": 0.05
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.repeatPenalty",
+                      "value": {
+                        "checked": true,
+                        "value": 1.1
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.stopStrings",
+                      "value": []
+                    },
+                    {
+                      "key": "llm.prediction.tools",
+                      "value": {
+                        "type": "none"
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.reasoning.parsing",
+                      "value": {
+                        "enabled": true,
+                        "startString": "<think>",
+                        "endString": "</think>"
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.promptTemplate",
+                      "value": {
+                        "type": "jinja",
+                        "jinjaPromptTemplate": {
+                          "template": "{{ messages }}"
+                        },
+                        "stopStrings": []
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.contextPrefill",
+                      "value": {
+                        "checked": false,
+                        "value": 0.0
+                      }
+                    }
+                  ]
+                },
+                "stats": {
+                  "stopReason": "eosFound",
+                  "tokensPerSecond": 28.4,
+                  "numGpuLayers": -1,
+                  "timeToFirstTokenSec": 0.31,
+                  "totalTimeSec": 2.2,
+                  "promptTokensCount": 30,
+                  "predictedTokensCount": 60,
+                  "totalTokensCount": 90
+                }
+              }
+            },
+            {
+              "type": "debugInfoBlock",
+              "stepIdentifier": "s7d",
+              "debugInfo": "Conversation naming technique: 'prompt'"
+            }
+          ]
+        }
+      ],
+      "currentlySelected": 1
+    }
+  ],
+  "usePerChatPredictionConfig": true,
+  "perChatPredictionConfig": {
+    "fields": [
+      {
+        "key": "llm.prediction.reasoning.parsing.enabled",
+        "value": true
+      }
+    ]
+  },
+  "clientInput": "",
+  "clientInputFiles": [],
+  "userFilesSizeBytes": 0,
+  "notes": [],
+  "plugins": [],
+  "pluginConfigs": {},
+  "disabledPluginTools": [],
+  "looseFiles": []
+}

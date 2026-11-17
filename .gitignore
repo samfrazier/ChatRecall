@@ -1,0 +1,35 @@
+# --- Privacy guard: never commit real chat data or archives ---
+# Real chats only belong on the user's machine. Synthetic fixtures are allowed.
+*.conversation.json
+messages.jsonl
+thread.json
+!tests/fixtures/**/*.conversation.json
+!tests/fixtures/**/messages.jsonl
+!tests/fixtures/**/thread.json
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+memory-packages/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Editors / OS ---
+.DS_Store
+.idea/
+.vscode/
+*.swp
+.env

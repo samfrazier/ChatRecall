@@ -1,0 +1,49 @@
+{
+  "id": "44444444-4444-4444-8444-444444444444",
+  "title": "Weekend trip (edited)",
+  "model": {
+    "provider": "llamacpp",
+    "id": "example-model-7b-q4"
+  },
+  "updated": 1767485160.0,
+  "assistants": [
+    {
+      "avatar": "J",
+      "id": "jan",
+      "object": "assistant",
+      "created_at": 1767484800.0,
+      "name": "Jan",
+      "description": "A default assistant.",
+      "model": {
+        "id": "example-model-7b-q4",
+        "engine": "llamacpp"
+      },
+      "instructions": "You are a helpful assistant.",
+      "tools": [
+        {
+          "type": "retrieval",
+          "enabled": false,
+          "useTimeWeightedRetriever": false,
+          "settings": {
+            "top_k": 2,
+            "chunk_size": 1024,
+            "chunk_overlap": 64,
+            "retrieval_template": "Use the context to answer: {CONTEXT} {QUESTION}"
+          }
+        }
+      ],
+      "file_ids": [],
+      "parameters": {
+        "temperature": 0.7,
+        "top_k": 40,
+        "top_p": 0.9,
+        "repeat_penalty": 1.1
+      }
+    }
+  ],
+  "metadata": {
+    "activeRootId": "44444444msg00000"
+  },
+  "object": "thread",
+  "created": 1767484800.0
+}

@@ -1,0 +1,98 @@
+# ChatRecall Roadmap
+
+Status: draft, agreed 2026-11-17. Nothing built yet. Design background is in [docs/design.md](docs/design.md).
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| v0.1 scope | **Core loop first**: auto-archiving, keyword search, in-chat recall via MCP, memory packages, exports. Semantic search and summaries move to v0.2 |
+| Background saving | **Both, user picks**: by default the MCP server saves chats while Jan/LM Studio is open and catches up when it starts; an optional always-on service is available for people who want it. `chatrecall sync` works any time |
+| Platforms | **macOS, Windows and Linux from v0.1** |
+| Supported apps | Jan and LM Studio in v0.1; Ollama clients later |
+| Name | **ChatRecall** (package and command `chatrecall`). Renamed from LocalRecall to avoid confusion with [mudler/LocalRecall](https://github.com/mudler/LocalRecall); PyPI name free as of 2026-11-17, publish before or at v0.1 to keep it |
+| GitHub repo | **Private until v0.1**, under the owner's personal account (the `ChatRecall` organization name is taken; `chat-recall` is free if one is ever needed). Created with docs only before Phase 1 |
+| Model source for semantic search / summaries | **Hybrid**: a small bundled CPU embedding model for semantic search (optional add-on install), and the user's own Jan/LM Studio local server for summaries |
+
+## v0.1 — Core loop
+
+Every phase ends with something that works and has tests.
+
+### Phase 0 — Research spike (no product code)
+- Document Jan's `thread.json` / `messages.jsonl` and LM Studio's `*.conversation.json` fields (roles, timestamps, model, system prompt, tool calls, edits/regenerations)
+- Confirm the default data folders on all three OSes, plus LM Studio's relocatable data directory
+- Confirm how Jan and LM Studio configure and launch a local MCP server, and that a typical local model will actually call its tools
+- Build **sanitized fixture files** (no real chat content) for tests
+
+**Done when:** a short `docs/formats.md` covers both apps on all three OSes, and fixtures are in `tests/fixtures/`.
+
+**Status (2026-11-17): done for macOS.** Jan and LM Studio formats, live write behaviour, edits, and both MCP configs confirmed; fixtures for both match real files field-for-field. The two open items below don't block Phase 1.
+Remaining:
+- [x] Survey real LM Studio chats: structure confirmed from 3 single-turn chats; fixtures match field-for-field
+- [x] LM Studio edits and regenerations: overwritten in place (edited messages get `edited: true`, old text isn't kept); revision-tracking fixtures added
+- [x] Jan live write behaviour: only finished messages are written, file is sometimes rewritten, IDs are stable, links can cross chats
+- [x] Jan edits: added as a new message at the end of the chat; the original stays, and Jan displays everything in file order. Tree links are written but not used for display. Fixture added
+- [ ] Confirm Windows/Linux paths (Linux docs disagree); rely on CI fixtures until someone with a real install checks
+- [ ] Whether local models call tools reliably: moved to Phase 3, where there's a server to test with
+
+### Phase 1 — Storage core
+- SQLite schema: `conversations`, `messages`, `memory_items`, FTS5 index, schema-version table
+- WAL mode, transactions, parameterized SQL, per-OS data folder
+- Duplicate-free inserts using the source app + source ID + a content hash
+
+**Done when:** 10,000 test messages store, reopen and search correctly with no LLM app running.
+
+### Phase 2 — Jan importer + CLI
+- Read-only Jan importer: incremental import that only picks up new or changed threads
+- CLI: `chatrecall sync`, `search`, `list`, `show`, `export` (JSON / JSONL / Markdown)
+- Keep archived chats when the source is deleted (deletion syncing is opt-in)
+
+**Done when:** your 6 real Jan threads import correctly, a second sync adds nothing, and the fixture tests pass on all 3 OSes in CI.
+
+### Phase 3 — MCP server (first end-to-end milestone)
+- Read-only tools: `recall_search`, `recall_list`, `recall_conversation`
+- When the host app starts the server, it catches up first, then watches the chat folders while the app is open
+- Setup docs and a config snippet for Jan and LM Studio
+- Users choose which tools are enabled (e.g. a setting or `--tools recall_search,recall_list`), so `recall_save` can be switched off entirely *(idea from mudler/LocalRecall)*
+
+**Done when:** the primary acceptance test passes in Jan: chat normally → chats archived automatically → ask Jan to recall something → correct result.
+
+### Phase 4 — LM Studio importer
+- Version-aware parser (LM Studio warns that its format may change) that detects the format version and handles unknown formats gracefully
+- Detect a custom data directory, with a manual-path fallback
+
+**Done when:** the same acceptance test passes in LM Studio, and search inside Jan finds LM Studio chats (and the other way round).
+
+### Phase 5 — Memory packages
+- `recall_context`: assembles relevant excerpts within a user-set token budget
+- Saved, reusable packages (e.g. `python-project.md`) and `recall_save` (requires approval)
+- Copy/export fallback for models that can't call tools
+
+**Done when:** a package for a multi-chat project fits its budget, and pasting it into a fresh chat lets the model continue the work.
+
+### Phase 6 — Optional always-on service
+- `chatrecall service install / uninstall / status` using each OS's native mechanism (launchd, Windows startup task, systemd user service)
+- Low idle resource use; only changed files get processed
+
+**Done when:** chats are archived with Jan closed and MCP off, on all 3 OSes.
+
+### Phase 7 — Release v0.1.0
+- Full test with the internet off and no plugins installed, on each OS
+- README (privacy promises: local-only, no telemetry, user-controlled deletion), CONTRIBUTING, SECURITY, MIT license
+- Install via `pipx` / `uv tool`; publish to GitHub and PyPI
+
+## v0.2 — Intelligent memory
+- First, check whether v0.1 keyword search is already good enough in real use; that decides how much v0.2 needs
+- Semantic search: a small bundled CPU embedding model shipped as an optional add-on (`chatrecall[semantic]`), with a vector index (e.g. sqlite-vec) combined with keyword search
+  - Weighted blend of keyword (BM25) and meaning scores, with the weights adjustable in settings *(idea from mudler/LocalRecall)*
+  - Split very long messages into overlapping chunks before embedding, so meaning isn't lost at chunk boundaries; results still point back to the whole message *(idea from mudler/LocalRecall)*
+  - One fixed embedding model; the database records which model made the embeddings, and changing models triggers a re-index
+  - Downloaded at install time, fully offline after that; works even when Jan/LM Studio are closed
+- On-demand summaries using the user's Jan or LM Studio local server
+  - Only available while that server is running; everything else keeps working without it
+  - In chat, the model the user is talking to can summarize recall results directly, so saved summaries are a convenience, not a requirement
+
+## Later
+- Ollama clients (starting with ones that save their own chat history)
+- Optional encryption at rest
+- Optional GUI
