@@ -1,0 +1,145 @@
+"""Opening the SQLite database and keeping its schema up to date.
+
+The schema version lives in ``PRAGMA user_version``. Each entry in ``MIGRATIONS`` upgrades
+the database by one version, inside a transaction, so a failed upgrade leaves it unchanged.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from chatrecall.core.paths import default_database_path
+
+_V1 = """
+CREATE TABLE conversations (
+    id                INTEGER PRIMARY KEY,
+    source            TEXT    NOT NULL,
+    source_id         TEXT    NOT NULL,
+    title             TEXT,
+    model             TEXT,
+    system_prompt     TEXT,
+    created_at        INTEGER,
+    updated_at        INTEGER,
+    first_seen_at     INTEGER NOT NULL,
+    last_synced_at    INTEGER NOT NULL,
+    source_deleted_at INTEGER,              -- source file is gone; the archive keeps the chat
+    metadata          TEXT    NOT NULL DEFAULT '{}',
+    UNIQUE (source, source_id)
+);
+
+CREATE TABLE messages (
+    id              INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    key             TEXT    NOT NULL,       -- message slot in the source (Jan id / LM Studio position)
+    revision        INTEGER NOT NULL,       -- 1, 2, ... each time the slot's text changed
+    position        INTEGER NOT NULL,       -- display order in the source app
+    role            TEXT    NOT NULL CHECK (role IN ('user', 'assistant', 'system', 'tool')),
+    content         TEXT    NOT NULL,
+    thinking        TEXT,
+    model           TEXT,
+    created_at      INTEGER,
+    first_seen_at   INTEGER NOT NULL,
+    content_hash    TEXT    NOT NULL,
+    superseded_at   INTEGER,                -- NULL = current; set when replaced or removed at source
+    metadata        TEXT    NOT NULL DEFAULT '{}',
+    UNIQUE (conversation_id, key, revision)
+);
+
+-- At most one current revision per message slot.
+CREATE UNIQUE INDEX messages_current_slot
+    ON messages (conversation_id, key) WHERE superseded_at IS NULL;
+CREATE INDEX messages_by_position ON messages (conversation_id, superseded_at, position);
+
+-- Saved memory packages (used from Phase 5).
+CREATE TABLE memory_items (
+    id                 INTEGER PRIMARY KEY,
+    title              TEXT    NOT NULL,
+    body               TEXT    NOT NULL,
+    created_at         INTEGER NOT NULL,
+    updated_at         INTEGER NOT NULL,
+    source_message_ids TEXT    NOT NULL DEFAULT '[]',
+    metadata           TEXT    NOT NULL DEFAULT '{}'
+);
+
+-- Full-text index over message text, kept in sync by triggers.
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+    content, thinking,
+    content = 'messages', content_rowid = 'id',
+    tokenize = 'porter unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts (rowid, content, thinking) VALUES (new.id, new.content, new.thinking);
+END;
+CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, content, thinking)
+    VALUES ('delete', old.id, old.content, old.thinking);
+END;
+CREATE TRIGGER messages_fts_update AFTER UPDATE OF content, thinking ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, content, thinking)
+    VALUES ('delete', old.id, old.content, old.thinking);
+    INSERT INTO messages_fts (rowid, content, thinking) VALUES (new.id, new.content, new.thinking);
+END;
+"""
+
+MIGRATIONS: list[str] = [_V1]
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+class DatabaseError(RuntimeError):
+    pass
+
+
+def _check_fts5(conn: sqlite3.Connection) -> None:
+    try:
+        conn.execute("CREATE VIRTUAL TABLE temp._fts5_probe USING fts5(x)")
+        conn.execute("DROP TABLE temp._fts5_probe")
+    except sqlite3.OperationalError as e:  # pragma: no cover - depends on the Python build
+        raise DatabaseError(
+            "This Python's SQLite lacks FTS5 full-text search, which ChatRecall needs. "
+            "Use an official python.org or Homebrew Python build."
+        ) from e
+
+
+def migrate(conn: sqlite3.Connection) -> int:
+    """Bring the schema up to SCHEMA_VERSION. Returns the version before migrating."""
+    current = conn.execute("PRAGMA user_version").fetchone()[0]
+    if current > SCHEMA_VERSION:
+        raise DatabaseError(
+            f"Database schema v{current} is newer than this ChatRecall (v{SCHEMA_VERSION}). "
+            "Upgrade ChatRecall to open it."
+        )
+    for version in range(current, SCHEMA_VERSION):
+        script = MIGRATIONS[version]
+        # executescript() commits first, so wrap the migration in an explicit transaction.
+        try:
+            conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {version + 1};\nCOMMIT;")
+        except sqlite3.Error:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    return current
+
+
+def open_database(path: str | Path | None = None) -> sqlite3.Connection:
+    """Open (creating if needed) the ChatRecall database and apply any migrations.
+
+    ``path`` defaults to the per-OS data folder; ``":memory:"`` works for tests.
+    """
+    if path is None:
+        path = default_database_path()
+    if str(path) != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+
+    conn = sqlite3.connect(str(path), isolation_level=None)  # autocommit; we manage transactions
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    if str(path) != ":memory:":
+        mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        if mode.lower() != "wal":  # pragma: no cover - e.g. some network filesystems
+            raise DatabaseError(f"Could not enable WAL mode (got {mode!r}).")
+        conn.execute("PRAGMA synchronous = NORMAL")
+    _check_fts5(conn)
+    migrate(conn)
+    return conn

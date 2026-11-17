@@ -10,7 +10,8 @@ a local MCP server, even if the chat happened in the other app or with a differe
 > ChatRecall saves your conversations automatically, but your memories belong to you.
 > You decide what to retrieve, what to share, and when to use it.
 
-> **Status: planning.** Nothing is built yet. See the [roadmap](ROADMAP.md).
+> **Status: early development.** The storage core (SQLite archive + keyword search) is built; the Jan importer
+> and command-line tool are next. Not usable yet. See the [roadmap](ROADMAP.md).
 
 ## Principles
 
@@ -28,6 +29,14 @@ a local MCP server, even if the chat happened in the other app or with a differe
 - Export to JSON, JSONL and Markdown
 
 Semantic (meaning-based) search and summaries are planned for v0.2.
+
+## Development
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+.venv/bin/pytest
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+```
 
 ## Docs
 

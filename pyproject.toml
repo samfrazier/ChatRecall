@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling>=1.27"]  # 1.27+ supports `license = "MIT"` (PEP 639)
+build-backend = "hatchling.build"
+
+[project]
+name = "chatrecall"
+version = "0.0.1.dev0"
+description = "Your local LLM chats (Jan, LM Studio), saved automatically and recallable from any app. 100% local."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = []  # the core uses only the standard library
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chatrecall"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+ignore = ["E501"]  # line length is handled by `ruff format`
+
+[tool.ruff.lint.isort]
+known-local-folder = ["conftest"]

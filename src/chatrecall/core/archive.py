@@ -1,0 +1,279 @@
+"""The archive: saving chats into SQLite without ever losing what was saved before.
+
+``Archive.sync_conversation`` is the one write path importers use. Given the *current* state of a
+chat in its source app, it:
+
+* adds messages it hasn't seen,
+* leaves unchanged messages alone (re-syncing is a no-op),
+* updates metadata (position, model, raw fields) in place when only those changed,
+* saves a **new revision** when a message's text changed, marking the old one superseded,
+* marks messages that disappeared from the source as superseded (never deletes them).
+
+Every sync runs in one transaction, so a failure leaves the archive exactly as it was.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+from chatrecall.core.models import ConversationIn, MessageIn, StoredConversation, StoredMessage
+
+
+def _now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def _dump(meta: dict) -> str:
+    return json.dumps(meta, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    conversation_id: int
+    created: bool  # the conversation was new to the archive
+    added: int = 0  # new message slots
+    revised: int = 0  # slots whose text changed (new revision saved)
+    restored: int = 0  # slots that disappeared earlier and came back unchanged
+    updated: int = 0  # metadata-only changes
+    superseded: int = 0  # slots no longer present at the source
+    unchanged: int = 0
+
+    @property
+    def changed(self) -> bool:
+        return self.created or any((self.added, self.revised, self.restored, self.updated, self.superseded))
+
+
+class Archive:
+    def __init__(self, conn: sqlite3.Connection, *, clock: Callable[[], int] = _now_ms) -> None:
+        self.conn = conn
+        self.clock = clock
+
+    # ------------------------------------------------------------------ transactions
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        else:
+            self.conn.execute("COMMIT")
+
+    # ------------------------------------------------------------------ writes
+    def sync_conversation(self, conv: ConversationIn, messages: Sequence[MessageIn]) -> SyncResult:
+        """Make the archive reflect the source's current view of one chat."""
+        keys = [m.key for m in messages]
+        if len(keys) != len(set(keys)):
+            dupes = sorted({k for k in keys if keys.count(k) > 1})
+            raise ValueError(f"duplicate message keys in one sync: {dupes}")
+
+        now = self.clock()
+        with self._transaction():
+            conv_id, created = self._upsert_conversation(conv, now)
+            counts = dict(added=0, revised=0, restored=0, updated=0, superseded=0, unchanged=0)
+
+            current = {
+                row["key"]: row
+                for row in self.conn.execute(
+                    "SELECT * FROM messages WHERE conversation_id = ? AND superseded_at IS NULL", (conv_id,)
+                )
+            }
+            for msg in messages:
+                row = current.pop(msg.key, None)
+                if row is None:
+                    counts[self._add_or_restore(conv_id, msg, now)] += 1
+                elif row["content_hash"] != msg.content_hash:
+                    self._supersede(row["id"], now)
+                    self._insert(conv_id, msg, now, revision=row["revision"] + 1)
+                    counts["revised"] += 1
+                elif self._metadata_differs(row, msg):
+                    self.conn.execute(
+                        "UPDATE messages SET position = ?, model = ?, created_at = ?, metadata = ? WHERE id = ?",
+                        (msg.position, msg.model, msg.created_at, _dump(msg.metadata), row["id"]),
+                    )
+                    counts["updated"] += 1
+                else:
+                    counts["unchanged"] += 1
+
+            # Whatever is left was current before but is gone from the source now.
+            for row in current.values():
+                self._supersede(row["id"], now)
+                counts["superseded"] += 1
+
+        return SyncResult(conversation_id=conv_id, created=created, **counts)
+
+    def mark_source_deleted(self, source: str, source_id: str) -> bool:
+        """Record that a chat's source file is gone. The archived chat is kept.
+
+        Returns False if the chat isn't in the archive. Syncing it again clears the mark.
+        """
+        with self._transaction():
+            cur = self.conn.execute(
+                "UPDATE conversations SET source_deleted_at = ? "
+                "WHERE source = ? AND source_id = ? AND source_deleted_at IS NULL",
+                (self.clock(), source, source_id),
+            )
+            exists = cur.rowcount > 0 or self._conversation_id(source, source_id) is not None
+        return exists
+
+    # ------------------------------------------------------------------ reads
+    def get_conversation(self, source: str, source_id: str) -> StoredConversation | None:
+        row = self.conn.execute(
+            "SELECT * FROM conversations WHERE source = ? AND source_id = ?", (source, source_id)
+        ).fetchone()
+        return _conversation(row) if row else None
+
+    def get_conversation_by_id(self, conversation_id: int) -> StoredConversation | None:
+        row = self.conn.execute("SELECT * FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
+        return _conversation(row) if row else None
+
+    def list_conversations(self, *, source: str | None = None) -> list[StoredConversation]:
+        sql = "SELECT * FROM conversations"
+        params: tuple = ()
+        if source is not None:
+            sql += " WHERE source = ?"
+            params = (source,)
+        sql += " ORDER BY COALESCE(updated_at, created_at, first_seen_at) DESC, id DESC"
+        return [_conversation(r) for r in self.conn.execute(sql, params)]
+
+    def messages(self, conversation_id: int, *, include_superseded: bool = False) -> list[StoredMessage]:
+        """Messages in display order. Superseded revisions follow the current ones when included."""
+        sql = "SELECT * FROM messages WHERE conversation_id = ?"
+        if not include_superseded:
+            sql += " AND superseded_at IS NULL"
+        sql += " ORDER BY superseded_at IS NOT NULL, position, key, revision"
+        return [_message(r) for r in self.conn.execute(sql, (conversation_id,))]
+
+    def history(self, conversation_id: int, key: str) -> list[StoredMessage]:
+        """Every revision of one message slot, oldest first."""
+        rows = self.conn.execute(
+            "SELECT * FROM messages WHERE conversation_id = ? AND key = ? ORDER BY revision",
+            (conversation_id, key),
+        )
+        return [_message(r) for r in rows]
+
+    def stats(self) -> dict[str, int]:
+        q = self.conn.execute
+        return {
+            "conversations": q("SELECT COUNT(*) FROM conversations").fetchone()[0],
+            "messages": q("SELECT COUNT(*) FROM messages WHERE superseded_at IS NULL").fetchone()[0],
+            "superseded_messages": q(
+                "SELECT COUNT(*) FROM messages WHERE superseded_at IS NOT NULL"
+            ).fetchone()[0],
+        }
+
+    # ------------------------------------------------------------------ helpers
+    def _conversation_id(self, source: str, source_id: str) -> int | None:
+        row = self.conn.execute(
+            "SELECT id FROM conversations WHERE source = ? AND source_id = ?", (source, source_id)
+        ).fetchone()
+        return row["id"] if row else None
+
+    def _upsert_conversation(self, conv: ConversationIn, now: int) -> tuple[int, bool]:
+        existing = self._conversation_id(conv.source, conv.source_id)
+        if existing is None:
+            cur = self.conn.execute(
+                "INSERT INTO conversations (source, source_id, title, model, system_prompt, created_at,"
+                " updated_at, first_seen_at, last_synced_at, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    conv.source,
+                    conv.source_id,
+                    conv.title,
+                    conv.model,
+                    conv.system_prompt,
+                    conv.created_at,
+                    conv.updated_at,
+                    now,
+                    now,
+                    _dump(conv.metadata),
+                ),
+            )
+            return cur.lastrowid, True
+        # Keep earlier values when the importer doesn't know a field this time (None).
+        self.conn.execute(
+            "UPDATE conversations SET title = COALESCE(?, title), model = COALESCE(?, model),"
+            " system_prompt = COALESCE(?, system_prompt), created_at = COALESCE(?, created_at),"
+            " updated_at = COALESCE(?, updated_at), last_synced_at = ?, source_deleted_at = NULL,"
+            " metadata = ? WHERE id = ?",
+            (
+                conv.title,
+                conv.model,
+                conv.system_prompt,
+                conv.created_at,
+                conv.updated_at,
+                now,
+                _dump(conv.metadata),
+                existing,
+            ),
+        )
+        return existing, False
+
+    def _add_or_restore(self, conv_id: int, msg: MessageIn, now: int) -> str:
+        latest = self.conn.execute(
+            "SELECT * FROM messages WHERE conversation_id = ? AND key = ? ORDER BY revision DESC LIMIT 1",
+            (conv_id, msg.key),
+        ).fetchone()
+        if latest is None:
+            self._insert(conv_id, msg, now, revision=1)
+            return "added"
+        if latest["content_hash"] == msg.content_hash:
+            # The slot came back with the same text: un-supersede instead of duplicating it.
+            self.conn.execute(
+                "UPDATE messages SET superseded_at = NULL, position = ?, model = ?, created_at = ?,"
+                " metadata = ? WHERE id = ?",
+                (msg.position, msg.model, msg.created_at, _dump(msg.metadata), latest["id"]),
+            )
+            return "restored"
+        self._insert(conv_id, msg, now, revision=latest["revision"] + 1)
+        return "revised"
+
+    def _insert(self, conv_id: int, msg: MessageIn, now: int, *, revision: int) -> None:
+        self.conn.execute(
+            "INSERT INTO messages (conversation_id, key, revision, position, role, content, thinking, model,"
+            " created_at, first_seen_at, content_hash, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                conv_id,
+                msg.key,
+                revision,
+                msg.position,
+                msg.role,
+                msg.content,
+                msg.thinking,
+                msg.model,
+                msg.created_at,
+                now,
+                msg.content_hash,
+                _dump(msg.metadata),
+            ),
+        )
+
+    def _supersede(self, message_id: int, now: int) -> None:
+        self.conn.execute("UPDATE messages SET superseded_at = ? WHERE id = ?", (now, message_id))
+
+    @staticmethod
+    def _metadata_differs(row: sqlite3.Row, msg: MessageIn) -> bool:
+        return (
+            row["position"] != msg.position
+            or row["model"] != msg.model
+            or row["created_at"] != msg.created_at
+            or row["metadata"] != _dump(msg.metadata)
+        )
+
+
+def _conversation(row: sqlite3.Row) -> StoredConversation:
+    data = dict(row)
+    data["metadata"] = json.loads(data["metadata"])
+    return StoredConversation(**data)
+
+
+def _message(row: sqlite3.Row) -> StoredMessage:
+    data = dict(row)
+    data["metadata"] = json.loads(data["metadata"])
+    data.pop("content_hash")
+    return StoredMessage(**data)
