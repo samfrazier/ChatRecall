@@ -56,6 +56,23 @@ def test_failed_migration_leaves_database_untouched(db_path, monkeypatch):
     raw.close()
 
 
+def test_upgrades_v1_database_and_keeps_data(db_path, monkeypatch):
+    with monkeypatch.context() as m:  # create a database as Phase 1 (schema v1) left it
+        m.setattr(database, "MIGRATIONS", database.MIGRATIONS[:1])
+        m.setattr(database, "SCHEMA_VERSION", 1)
+        conn = open_database(db_path)
+        conn.execute(
+            "INSERT INTO conversations (source, source_id, first_seen_at, last_synced_at) VALUES ('x', '1', 0, 0)"
+        )
+        assert "sync_state" not in tables(conn)
+        conn.close()
+    conn = open_database(db_path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 2
+    assert {"sync_state", "sync_runs"} <= tables(conn)
+    assert conn.execute("SELECT COUNT(*) FROM conversations").fetchone()[0] == 1
+    conn.close()
+
+
 def test_fts_index_follows_updates_and_deletes(conn):
     conn.execute(
         "INSERT INTO conversations (id, source, source_id, first_seen_at, last_synced_at) VALUES (1, 'x', '1', 0, 0)"

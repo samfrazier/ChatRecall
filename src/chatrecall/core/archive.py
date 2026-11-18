@@ -166,6 +166,96 @@ class Archive:
             "superseded_messages": q(
                 "SELECT COUNT(*) FROM messages WHERE superseded_at IS NOT NULL"
             ).fetchone()[0],
+            "source_deleted_conversations": q(
+                "SELECT COUNT(*) FROM conversations WHERE source_deleted_at IS NOT NULL"
+            ).fetchone()[0],
+        }
+
+    def summaries(
+        self, *, source: str | None = None, deleted_only: bool = False
+    ) -> list[ConversationSummary]:
+        """Chats with their current message counts, most recently updated first."""
+        sql = [
+            "SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id"
+            " AND m.superseded_at IS NULL) AS message_count FROM conversations c WHERE 1 = 1"
+        ]
+        params: list = []
+        if source is not None:
+            sql.append("AND c.source = ?")
+            params.append(source)
+        if deleted_only:
+            sql.append("AND c.source_deleted_at IS NOT NULL")
+        sql.append("ORDER BY COALESCE(c.updated_at, c.created_at, c.first_seen_at) DESC, c.id DESC")
+        out = []
+        for row in self.conn.execute(" ".join(sql), params):
+            data = dict(row)
+            count = data.pop("message_count")
+            out.append(ConversationSummary(conversation=_conversation_from_dict(data), message_count=count))
+        return out
+
+    def find_conversations(self, ref: str) -> list[StoredConversation]:
+        """Resolve what a user typed: a ChatRecall ID (``3``) or a prefix of the app's chat ID.
+
+        Returns every match, so callers can report "not found" or "ambiguous".
+        """
+        ref = ref.strip()
+        if not ref:
+            return []
+        if ref.isdigit():
+            conv = self.get_conversation_by_id(int(ref))
+            if conv is not None:
+                return [conv]
+        pattern = ref.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        rows = self.conn.execute(
+            "SELECT * FROM conversations WHERE source_id LIKE ? ESCAPE '\\' ORDER BY id", (pattern,)
+        )
+        return [_conversation(r) for r in rows]
+
+    def active_source_ids(self, source: str) -> set[str]:
+        """Chat IDs from ``source`` that aren't marked as deleted in the app."""
+        rows = self.conn.execute(
+            "SELECT source_id FROM conversations WHERE source = ? AND source_deleted_at IS NULL", (source,)
+        )
+        return {r[0] for r in rows}
+
+    # ------------------------------------------------------------------ sync bookkeeping
+    def sync_fingerprint(self, source: str, source_id: str) -> str | None:
+        row = self.conn.execute(
+            "SELECT fingerprint FROM sync_state WHERE source = ? AND source_id = ?", (source, source_id)
+        ).fetchone()
+        return row[0] if row else None
+
+    def set_sync_fingerprint(self, source: str, source_id: str, fingerprint: str) -> None:
+        self.conn.execute(
+            "INSERT INTO sync_state (source, source_id, fingerprint, checked_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (source, source_id) DO UPDATE SET fingerprint = excluded.fingerprint,"
+            " checked_at = excluded.checked_at",
+            (source, source_id, fingerprint, self.clock()),
+        )
+
+    def clear_sync_fingerprint(self, source: str, source_id: str) -> None:
+        self.conn.execute("DELETE FROM sync_state WHERE source = ? AND source_id = ?", (source, source_id))
+
+    def record_sync_run(self, source: str, started_at: int, finished_at: int, summary: dict) -> None:
+        self.conn.execute(
+            "INSERT INTO sync_runs (source, started_at, finished_at, summary) VALUES (?, ?, ?, ?)",
+            (source, started_at, finished_at, _dump(summary)),
+        )
+
+    def last_sync_runs(self) -> dict[str, SyncRun]:
+        """The most recent sync of each source app."""
+        rows = self.conn.execute(
+            "SELECT r.* FROM sync_runs r WHERE r.id = (SELECT MAX(id) FROM sync_runs WHERE source = r.source)"
+            " ORDER BY r.source"
+        )
+        return {
+            r["source"]: SyncRun(
+                source=r["source"],
+                started_at=r["started_at"],
+                finished_at=r["finished_at"],
+                summary=json.loads(r["summary"]),
+            )
+            for r in rows
         }
 
     # ------------------------------------------------------------------ helpers
@@ -266,8 +356,25 @@ class Archive:
         )
 
 
+@dataclass(frozen=True)
+class ConversationSummary:
+    conversation: StoredConversation
+    message_count: int  # current messages (earlier versions not counted)
+
+
+@dataclass(frozen=True)
+class SyncRun:
+    source: str
+    started_at: int
+    finished_at: int
+    summary: dict
+
+
 def _conversation(row: sqlite3.Row) -> StoredConversation:
-    data = dict(row)
+    return _conversation_from_dict(dict(row))
+
+
+def _conversation_from_dict(data: dict) -> StoredConversation:
     data["metadata"] = json.loads(data["metadata"])
     return StoredConversation(**data)
 

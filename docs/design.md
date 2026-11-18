@@ -56,11 +56,12 @@ Ollama clients are deferred to a later release (Ollama is a runtime and has no u
 ```
 chatrecall/
 ├── src/chatrecall/
-│   ├── core/          database.py, archive.py, search.py, models.py, paths.py  (built in Phase 1)
-│   ├── importers/     jan.py, lmstudio.py  (ollama_clients.py later)
+│   ├── core/          database.py, archive.py, search.py, models.py, paths.py  (Phase 1)
+│   ├── importers/     jan.py (Phase 2), lmstudio.py  (ollama_clients.py later)
+│   ├── cli.py         the `chatrecall` command (Phase 2)
+│   ├── export.py      JSON / JSONL / Markdown export (Phase 2)
 │   ├── memory/        retriever.py, embeddings.py, summarizer.py, context.py
-│   ├── integrations/  mcp_server.py, cli.py
-│   └── portability/   importer.py, exporter.py
+│   └── integrations/  mcp_server.py
 ├── tests/
 ├── docs/              architecture.md, integrations.md, privacy.md
 ├── README.md, LICENSE (MIT), pyproject.toml
@@ -101,3 +102,18 @@ automatically → ask Jan to recall something whenever you want.
 - **Chats whose source file disappears** keep everything and get `source_deleted_at`; syncing them again clears it.
 - **Search** covers current message text by default; superseded revisions and thinking text are opt-in.
 - **Safety:** every sync is one transaction; migrations run in a transaction and refuse a newer schema.
+
+## Importing (Phase 2)
+
+- **Importers only read.** They open the chat apps' files for reading and hand each chat's current state to
+  `Archive.sync_conversation`. A test checks the fixture files are byte-identical after syncing.
+- **Change detection:** `sync_state` (schema v2) stores a fingerprint per chat (file sizes + modified times). If it
+  matches, the chat isn't opened. Files modified in the last 2 s get an empty fingerprint so they're re-read next
+  time (timestamps can be too coarse to notice a second change within the same tick). `sync --full` ignores it.
+- **Never save a half-read chat:** if a line won't parse or the fingerprint changes during the read, the chat is
+  skipped this round (`ThreadUnreadable`, with a reason that never includes chat text) and retried next sync.
+- **Deletions:** chats whose folder is gone are marked `source_deleted_at` and stay searchable. If the whole
+  `threads/` folder is missing or empty, nothing is marked (guard against unplugged drives or reinstalls).
+- **Sync history:** each sync writes a `sync_runs` row with its counts, shown by `chatrecall status`.
+- **CLI:** standard-library `argparse`, zero dependencies. Chats are referred to by ChatRecall's numeric ID or a
+  prefix of the app's chat ID. Exports use UTC ISO 8601 times; the terminal shows local time.
