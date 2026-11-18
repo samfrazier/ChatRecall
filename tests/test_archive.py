@@ -21,7 +21,12 @@ def test_resync_is_a_noop(archive):
     archive.sync_conversation(conv(), msgs("a", "b"))
     r = archive.sync_conversation(conv(), msgs("a", "b"))
     assert (r.created, r.unchanged, r.changed) == (False, 2, False)
-    assert archive.stats() == {"conversations": 1, "messages": 2, "superseded_messages": 0}
+    assert archive.stats() == {
+        "conversations": 1,
+        "messages": 2,
+        "superseded_messages": 0,
+        "source_deleted_conversations": 0,
+    }
 
 
 def test_metadata_only_change_updates_in_place(archive):
@@ -77,7 +82,12 @@ def test_slot_that_comes_back_unchanged_is_restored(archive):
     archive.sync_conversation(conv(), msgs("a", "b"))
     r = archive.sync_conversation(conv(), msgs("a", "b", "c"))
     assert (r.restored, r.added, r.revised) == (1, 0, 0)
-    assert archive.stats() == {"conversations": 1, "messages": 3, "superseded_messages": 0}
+    assert archive.stats() == {
+        "conversations": 1,
+        "messages": 3,
+        "superseded_messages": 0,
+        "source_deleted_conversations": 0,
+    }
 
 
 def test_slot_that_comes_back_different_gets_a_new_revision(archive):
@@ -156,7 +166,12 @@ def test_failed_sync_leaves_archive_unchanged(archive, monkeypatch):
     with pytest.raises(RuntimeError):
         archive.sync_conversation(conv(), msgs("a", "b", "c"))
     monkeypatch.undo()
-    assert archive.stats() == {"conversations": 1, "messages": 1, "superseded_messages": 0}
+    assert archive.stats() == {
+        "conversations": 1,
+        "messages": 1,
+        "superseded_messages": 0,
+        "source_deleted_conversations": 0,
+    }
     assert not archive.conn.in_transaction
 
 

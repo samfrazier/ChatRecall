@@ -38,7 +38,12 @@ def test_ten_thousand_messages(db_path):
 
     conn = open_database(db_path)  # reopen from disk
     archive = Archive(conn)
-    assert archive.stats() == {"conversations": CHATS, "messages": CHATS * PER_CHAT, "superseded_messages": 0}
+    assert archive.stats() == {
+        "conversations": CHATS,
+        "messages": CHATS * PER_CHAT,
+        "superseded_messages": 0,
+        "source_deleted_conversations": 0,
+    }
 
     t1 = time.perf_counter()
     hits = search(conn, "zebracorn")

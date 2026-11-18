@@ -10,8 +10,8 @@ a local MCP server, even if the chat happened in the other app or with a differe
 > ChatRecall saves your conversations automatically, but your memories belong to you.
 > You decide what to retrieve, what to share, and when to use it.
 
-> **Status: early development.** The storage core (SQLite archive + keyword search) is built; the Jan importer
-> and command-line tool are next. Not usable yet. See the [roadmap](ROADMAP.md).
+> **Status: early development.** Jan chats can be archived, searched and exported from the command line.
+> The in-chat recall (MCP server) and LM Studio support are next. See the [roadmap](ROADMAP.md).
 
 ## Principles
 
@@ -30,12 +30,27 @@ a local MCP server, even if the chat happened in the other app or with a differe
 
 Semantic (meaning-based) search and summaries are planned for v0.2.
 
+## Try it (development version)
+
+```bash
+chatrecall sync                    # archive new or changed Jan chats (read-only toward Jan)
+chatrecall list                    # one line per chat, with short IDs
+chatrecall search sourdough        # keyword search; "quotes" for exact phrases
+chatrecall show 3                  # read a chat (or use the start of Jan's chat ID)
+chatrecall export 3 -f md          # Markdown, JSON (-f json) or JSONL (-f jsonl); -o FILE or FOLDER
+chatrecall status                  # where the archive is and what's in it
+```
+
+Run `chatrecall sync` whenever you like; it only reads chats that changed. Chats you delete in Jan stay in
+the archive (marked as deleted in Jan). Automatic saving arrives with the MCP server in Phase 3.
+
 ## Development
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/pytest
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
+.venv/bin/python scripts/check_real_jan.py   # optional: check against your real Jan chats (counts only)
 ```
 
 ## Docs

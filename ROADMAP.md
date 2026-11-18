@@ -1,6 +1,6 @@
 # ChatRecall Roadmap
 
-Status: agreed 2026-11-17. Phase 0 and Phase 1 done; Phase 2 next. Design background is in [docs/design.md](docs/design.md).
+Status: agreed 2026-11-17. Phases 0–2 done; Phase 3 (MCP server) next. Design background is in [docs/design.md](docs/design.md).
 
 ## Decisions
 
@@ -42,23 +42,39 @@ Remaining:
 
 **Done when:** 10,000 test messages store, reopen and search correctly with no LLM app running.
 
-**Status (2026-11-17): done** (not yet run in CI). `src/chatrecall/core/`: `database.py` (schema v1, WAL, migrations via
+**Status (2026-11-17): done**, CI green on Linux, Windows and macOS. `src/chatrecall/core/`: `database.py` (schema v1, WAL, migrations via
 `PRAGMA user_version`), `archive.py` (`sync_conversation` with revisions), `search.py` (FTS5 + BM25, safe query building),
 `paths.py` (per-OS data folder, `CHATRECALL_HOME` override). 50 tests pass locally; the 10,000-message check writes in
 ~0.3 s, searches in <1 ms, and re-syncs unchanged chats in ~0.06 s (5 MB database).
 
 ### Phase 2 — Jan importer + CLI
 - Read-only Jan importer: incremental import that only picks up new or changed threads
-- CLI: `chatrecall sync`, `search`, `list`, `show`, `export` (JSON / JSONL / Markdown)
+- CLI: `chatrecall sync`, `search`, `list`, `show`, `export` (JSON / JSONL / Markdown), plus `status`
 - Keep archived chats when the source is deleted (deletion syncing is opt-in)
 
+Agreed 2026-11-17:
+- Find Jan's data via `data_folder` in Jan's `settings.json`, then the per-OS defaults (both Linux candidates), with a `--jan-dir` override
+- Change detection: a `sync_state` table (schema v2) stores each thread's file sizes and modified times; unchanged threads aren't opened. Files modified in the last 2 s are always re-checked next time
+- Half-written files: if a line won't parse or the files change while being read, skip that thread this round and retry next sync (never save a partial picture)
+- Deleted threads stay archived and are marked deleted. If the whole `threads/` folder is missing or empty, nothing is marked deleted
+- CLI uses the standard library's `argparse` (zero dependencies)
+- Chats get short numeric IDs; `show`/`export` also accept a prefix of the app's chat ID
+- Real deletion (`chatrecall delete`) and opt-in deletion mirroring move to Phase 3
+- Real-data check: sync the real Jan threads into a throwaway database and compare counts only, no chat text printed
+
 **Done when:** your 6 real Jan threads import correctly, a second sync adds nothing, and the fixture tests pass on all 3 OSes in CI.
+
+**Status (2026-11-17): done locally** (CI pending on the Phase 2 PR). `src/chatrecall/importers/jan.py`, `cli.py`,
+`export.py`, schema v2 (`sync_state`, `sync_runs`). 99 tests pass. Real-data check (`scripts/check_real_jan.py`,
+counts only): all 8 current Jan threads (54 messages) import with exact counts; a second sync and a full re-read
+add 0; Jan's files are byte-for-byte unchanged.
 
 ### Phase 3 — MCP server (first end-to-end milestone)
 - Read-only tools: `recall_search`, `recall_list`, `recall_conversation`
 - When the host app starts the server, it catches up first, then watches the chat folders while the app is open
 - Setup docs and a config snippet for Jan and LM Studio
 - Users choose which tools are enabled (e.g. a setting or `--tools recall_search,recall_list`), so `recall_save` can be switched off entirely *(idea from mudler/LocalRecall)*
+- `chatrecall delete ID` (user-run, permanent) and an opt-in setting to mirror deletions from the chat apps (moved from Phase 2)
 
 **Done when:** the primary acceptance test passes in Jan: chat normally → chats archived automatically → ask Jan to recall something → correct result.
 

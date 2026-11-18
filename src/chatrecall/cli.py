@@ -1,0 +1,377 @@
+"""The ``chatrecall`` command.
+
+    chatrecall sync                  import new or changed chats from Jan
+    chatrecall search WORDS          keyword search across every archived chat
+    chatrecall list                  one line per chat
+    chatrecall show ID               print one chat
+    chatrecall export ID --format md export chats as Markdown, JSON or JSONL
+    chatrecall status                where the archive is and what's in it
+
+Everything except ``sync`` reads only ChatRecall's own database. ``sync`` reads the chat apps'
+files and never writes to them. Error messages never include chat text.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
+from datetime import datetime
+from pathlib import Path
+
+from chatrecall import __version__
+from chatrecall.core import SCHEMA_VERSION, Archive, default_database_path, open_database, search
+from chatrecall.core.database import DatabaseError
+from chatrecall.core.models import StoredConversation
+from chatrecall.export import FORMATS, ROLE_NAMES, app_name, conversation_record, filename, render
+from chatrecall.importers import jan
+
+
+class CommandError(Exception):
+    """A problem to report to the user in one line (exit code 1)."""
+
+
+# ---------------------------------------------------------------------------------------------- helpers
+def _local(ms: int | None) -> str:
+    if ms is None:
+        return "-"
+    return datetime.fromtimestamp(ms / 1000).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def _short(source_id: str) -> str:
+    return source_id[:8]
+
+
+def _title(conv: StoredConversation) -> str:
+    return conv.title or "(untitled)"
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _db_path(args: argparse.Namespace) -> Path:
+    return Path(args.db).expanduser() if args.db else default_database_path()
+
+
+@contextmanager
+def _open(args: argparse.Namespace) -> Iterator[Archive]:
+    try:
+        conn = open_database(_db_path(args))
+    except DatabaseError as e:
+        raise CommandError(str(e)) from None
+    try:
+        yield Archive(conn)
+    finally:
+        conn.close()
+
+
+def _resolve(archive: Archive, ref: str) -> StoredConversation:
+    matches = archive.find_conversations(ref)
+    if not matches:
+        raise CommandError(f"No chat matches {ref!r}. Run `chatrecall list` to see IDs.")
+    if len(matches) > 1:
+        options = ", ".join(f"{c.id} ({app_name(c.source)} {_short(c.source_id)})" for c in matches[:10])
+        raise CommandError(f"{ref!r} matches {len(matches)} chats: {options}. Use a longer ID.")
+    return matches[0]
+
+
+def _out(text: str = "") -> None:
+    print(text)
+
+
+# ---------------------------------------------------------------------------------------------- commands
+def cmd_sync(args: argparse.Namespace) -> int:
+    location = jan.find_data_dir(args.jan_dir)
+    if location is None:
+        if args.jan_dir:
+            raise CommandError(f"No Jan chats folder (threads/) found in {args.jan_dir}.")
+        raise CommandError(
+            "Jan's data folder wasn't found. If Jan stores chats elsewhere, pass --jan-dir PATH."
+        )
+
+    with _open(args) as archive:
+        report = jan.sync(archive, location.data_dir, full=args.full)
+        s = report.summary()
+        _out(f"Jan ({location.data_dir}, found via {location.found_by})")
+        _out(
+            f"  {_plural(s['checked'], 'chat')} checked: {s['new']} new, {s['changed']} changed, "
+            f"{s['unchanged']} unchanged, {s['skipped']} skipped"
+        )
+        _out(
+            f"  Messages: {s['messages_added']} added, {s['messages_revised']} revised, "
+            f"{s['messages_restored']} restored, {s['messages_superseded']} no longer in Jan (kept)"
+        )
+        if s["deleted"]:
+            _out(f"  {_plural(s['deleted'], 'chat')} deleted in Jan (kept in the archive)")
+        for t in report.threads:
+            if t.status == "skipped":
+                _out(f"  Skipped {_short(t.source_id)}: {t.reason}. It will be retried on the next sync.")
+        if report.deletion_guard:
+            _out("  Jan's threads folder is missing or empty, so no chats were marked as deleted.")
+        return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    with _open(args) as archive:
+        rows = archive.summaries(source=args.source, deleted_only=args.deleted)
+        if args.json:
+            _out(
+                json.dumps(
+                    [
+                        {
+                            "id": r.conversation.id,
+                            "source": r.conversation.source,
+                            "source_id": r.conversation.source_id,
+                            "title": r.conversation.title,
+                            "messages": r.message_count,
+                            "updated_at": r.conversation.updated_at,
+                            "deleted_in_app": r.conversation.source_deleted_at is not None,
+                        }
+                        for r in rows
+                    ],
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+        if not rows:
+            _out(
+                "No chats archived yet. Run `chatrecall sync` first."
+                if not args.deleted
+                else "No deleted chats."
+            )
+            return 0
+        _out(f"{'ID':>4}  {'APP':<9}  {'MSGS':>4}  {'UPDATED':<16}  TITLE")
+        for r in rows:
+            c = r.conversation
+            mark = "  [deleted in app]" if c.source_deleted_at else ""
+            updated = _local(c.updated_at or c.created_at or c.first_seen_at)
+            _out(
+                f"{c.id:>4}  {app_name(c.source):<9}  {r.message_count:>4}  {updated:<16}  {_title(c)}{mark}"
+            )
+        return 0
+
+
+def cmd_search(args: argparse.Namespace) -> int:
+    text = " ".join(args.query)
+    with _open(args) as archive:
+        hits = search(
+            archive.conn,
+            text,
+            source=args.source,
+            include_superseded=args.all_revisions,
+            include_thinking=args.thinking,
+            limit=args.limit,
+        )
+        if args.json:
+            _out(
+                json.dumps(
+                    [
+                        {
+                            "conversation_id": h.conversation_id,
+                            "source": h.source,
+                            "source_id": h.source_id,
+                            "title": h.conversation_title,
+                            "role": h.role,
+                            "position": h.position,
+                            "snippet": h.snippet,
+                            "score": round(h.score, 4),
+                            "current": h.is_current,
+                            "created_at": h.created_at,
+                        }
+                        for h in hits
+                    ],
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+        if not hits:
+            _out("No matches.")
+            return 0
+        for h in hits:
+            old = " · earlier version" if not h.is_current else ""
+            when = f" · {_local(h.created_at)}" if h.created_at else ""
+            _out(
+                f"[{h.conversation_id}] {h.conversation_title or '(untitled)'} · {app_name(h.source)}"
+                f" · {ROLE_NAMES.get(h.role, h.role)}{when}{old}"
+            )
+            _out(f"    {' '.join(h.snippet.split())}")
+        noun = "match" if len(hits) == 1 else "matches"
+        _out(f"\n{len(hits)} {noun}. Use `chatrecall show ID` to read a chat.")
+        return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    with _open(args) as archive:
+        conv = _resolve(archive, args.ref)
+        rec = conversation_record(archive, conv, include_revisions=args.revisions)
+        if args.json:
+            _out(json.dumps(rec, ensure_ascii=False, indent=2))
+            return 0
+        _out(_title(conv))
+        details = [f"{app_name(conv.source)} chat {conv.source_id}", f"ChatRecall ID {conv.id}"]
+        if conv.model:
+            details.append(conv.model)
+        details.append(f"created {_local(conv.created_at)}")
+        _out(" · ".join(details))
+        if conv.source_deleted_at:
+            _out(
+                f"Deleted in {app_name(conv.source)} on {_local(conv.source_deleted_at)}; kept in the archive."
+            )
+        if conv.system_prompt:
+            _out(f"System prompt: {conv.system_prompt}")
+        messages = archive.messages(conv.id, include_superseded=args.revisions)
+        if args.revisions:
+            messages.sort(key=lambda m: (m.position, m.key, m.revision))
+        for m in messages:
+            label = ROLE_NAMES.get(m.role, m.role)
+            when = f" · {_local(m.created_at)}" if m.created_at else ""
+            old = f" · earlier version, replaced {_local(m.superseded_at)}" if m.superseded_at else ""
+            _out(f"\n── {label}{when}{old}")
+            if m.thinking:
+                _out(f"(thinking) {m.thinking}")
+            _out(m.content)
+        return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    if not args.refs and not args.all:
+        raise CommandError("Name the chats to export (e.g. `chatrecall export 3 5`) or pass --all.")
+    if args.refs and args.all:
+        raise CommandError("Pass chat IDs or --all, not both.")
+    with _open(args) as archive:
+        if args.all:
+            convs = [s.conversation for s in archive.summaries(source=args.source)]
+        else:
+            seen: set[int] = set()
+            convs = []
+            for ref in args.refs:
+                conv = _resolve(archive, ref)
+                if conv.id not in seen:
+                    seen.add(conv.id)
+                    convs.append(conv)
+        records = [conversation_record(archive, c, include_revisions=args.revisions) for c in convs]
+        now = archive.clock()
+
+        if args.output is None:
+            sys.stdout.write(render(records, args.format, exported_at=now))
+            return 0
+
+        out = Path(args.output).expanduser()
+        if out.is_dir():
+            written = []
+            for rec in records:
+                target = out / filename(rec, args.format)
+                if target.exists() and not args.force:
+                    raise CommandError(f"{target} already exists. Pass --force to overwrite.")
+                target.write_text(render([rec], args.format, exported_at=now), encoding="utf-8", newline="\n")
+                written.append(target)
+            print(f"Exported {_plural(len(written), 'chat')} to {out}", file=sys.stderr)
+            return 0
+        if out.exists() and not args.force:
+            raise CommandError(f"{out} already exists. Pass --force to overwrite, or give a folder.")
+        if not out.parent.is_dir():
+            raise CommandError(f"Folder {out.parent} doesn't exist.")
+        out.write_text(render(records, args.format, exported_at=now), encoding="utf-8", newline="\n")
+        print(f"Exported {_plural(len(records), 'chat')} to {out}", file=sys.stderr)
+        return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    path = _db_path(args)
+    if not path.exists():
+        _out(f"Archive: {path} (not created yet; run `chatrecall sync`)")
+        return 0
+    with _open(args) as archive:
+        s = archive.stats()
+        files = [path, Path(f"{path}-wal"), Path(f"{path}-shm")]
+        size_mb = sum(f.stat().st_size for f in files if f.is_file()) / 1e6
+        _out(f"Archive: {path} ({size_mb:.1f} MB, schema v{SCHEMA_VERSION})")
+        _out(
+            f"  {_plural(s['conversations'], 'chat')} ({s['source_deleted_conversations']} deleted in their app), "
+            f"{_plural(s['messages'], 'message')}, {_plural(s['superseded_messages'], 'earlier version')}"
+        )
+        runs = archive.last_sync_runs()
+        if not runs:
+            _out("  Never synced.")
+        for source, run in runs.items():
+            changes = run.summary.get("messages_added", 0) + run.summary.get("messages_revised", 0)
+            _out(
+                f"  Last {app_name(source)} sync: {_local(run.finished_at)} ({_plural(changes, 'new message')})"
+            )
+        return 0
+
+
+# ---------------------------------------------------------------------------------------------- parser
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="chatrecall",
+        description="Your local LLM chats, saved automatically and recallable from any app.",
+    )
+    parser.add_argument("--version", action="version", version=f"chatrecall {__version__}")
+    parser.add_argument("--db", metavar="PATH", help="archive database to use (default: per-OS data folder)")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    p = sub.add_parser("sync", help="import new or changed chats from Jan")
+    p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
+    p.add_argument("--full", action="store_true", help="re-read every chat, even ones that look unchanged")
+    p.set_defaults(func=cmd_sync)
+
+    p = sub.add_parser("search", help="keyword search across all archived chats")
+    p.add_argument("query", nargs="+", help='words to find; use "quotes" for an exact phrase')
+    p.add_argument("--source", metavar="APP", help="only this app (jan, lmstudio)")
+    p.add_argument("--limit", type=int, default=20, help="maximum results (default 20)")
+    p.add_argument("--all-revisions", action="store_true", help="also search earlier versions of messages")
+    p.add_argument("--thinking", action="store_true", help="also search the model's reasoning text")
+    p.add_argument("--json", action="store_true", help="output JSON")
+    p.set_defaults(func=cmd_search)
+
+    p = sub.add_parser("list", help="list archived chats")
+    p.add_argument("--source", metavar="APP", help="only this app (jan, lmstudio)")
+    p.add_argument("--deleted", action="store_true", help="only chats deleted in their app")
+    p.add_argument("--json", action="store_true", help="output JSON")
+    p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser("show", help="print one chat")
+    p.add_argument("ref", metavar="ID", help="ChatRecall ID (from `list`) or the start of the app's chat ID")
+    p.add_argument("--revisions", action="store_true", help="include earlier versions of edited messages")
+    p.add_argument("--json", action="store_true", help="output JSON")
+    p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("export", help="export chats as Markdown, JSON or JSONL")
+    p.add_argument(
+        "refs", nargs="*", metavar="ID", help="chats to export (ChatRecall ID or app chat ID prefix)"
+    )
+    p.add_argument("--all", action="store_true", help="export every chat")
+    p.add_argument("--source", metavar="APP", help="with --all: only this app")
+    p.add_argument("--format", "-f", choices=FORMATS, default="md", help="md (default), json or jsonl")
+    p.add_argument("--output", "-o", metavar="PATH", help="file, or existing folder for one file per chat")
+    p.add_argument("--revisions", action="store_true", help="include earlier versions of edited messages")
+    p.add_argument("--force", action="store_true", help="overwrite existing files")
+    p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("status", help="show where the archive is and what's in it")
+    p.set_defaults(func=cmd_status)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    # Never crash on characters the terminal can't display (e.g. older Windows consoles).
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            with suppress(ValueError, OSError):
+                stream.reconfigure(errors="replace")
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except CommandError as e:
+        print(f"chatrecall: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
