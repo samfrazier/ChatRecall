@@ -1,0 +1,133 @@
+"""Where ChatRecall keeps your data and where it reads chats from, for `chatrecall where` and `recall_info`.
+
+Read-only: it looks at paths, sizes and counts. It never opens chat text.
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from chatrecall.core import Archive
+from chatrecall.importers import apps
+
+
+@dataclass
+class AppInfo:
+    name: str
+    label: str
+    reads_from: Path | None  # where ChatRecall found this app's chats (None: not found)
+    found_by: str | None
+    chats: int = 0
+    deleted_in_app: int = 0
+    messages: int = 0
+    last_save: int | None = None  # ms; the last sync that saved something
+
+
+@dataclass
+class DataInfo:
+    folder: Path
+    archive: Path
+    archive_bytes: int
+    usage_log: Path
+    usage_log_bytes: int | None  # None: no usage log yet (or turned off)
+    apps: list[AppInfo] = field(default_factory=list)
+
+    @property
+    def chats(self) -> int:
+        return sum(a.chats for a in self.apps)
+
+
+def _size(paths: list[Path]) -> int:
+    return sum(p.stat().st_size for p in paths if p.is_file())
+
+
+def describe(
+    db_path: Path, conn: sqlite3.Connection | None, overrides: Mapping[str, str | Path | None] | None = None
+) -> DataInfo:
+    """Paths, sizes and counts. ``conn`` may be None when the archive doesn't exist yet."""
+    usage_log = db_path.parent / "logs" / "mcp-usage.jsonl"
+    info = DataInfo(
+        folder=db_path.parent,
+        archive=db_path,
+        archive_bytes=_size([db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")]),
+        usage_log=usage_log,
+        usage_log_bytes=usage_log.stat().st_size if usage_log.is_file() else None,
+    )
+    counts: dict[str, tuple[int, int, int]] = {}
+    runs = {}
+    if conn is not None:
+        rows = conn.execute(
+            "SELECT c.source, COUNT(*), SUM(c.source_deleted_at IS NOT NULL),"
+            " SUM((SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.superseded_at IS NULL))"
+            " FROM conversations c GROUP BY c.source"
+        )
+        counts = {r[0]: (r[1], r[2] or 0, r[3] or 0) for r in rows}
+        runs = Archive(conn).last_sync_runs()
+    for found in apps.locate(overrides):
+        chats, deleted, messages = counts.get(found.app.name, (0, 0, 0))
+        run = runs.get(found.app.name)
+        info.apps.append(
+            AppInfo(
+                found.app.name,
+                found.app.label,
+                found.data_dir,
+                found.found_by,
+                chats,
+                deleted,
+                messages,
+                run.finished_at if run else None,
+            )
+        )
+    return info
+
+
+def _mb(n: int) -> str:
+    return f"{n / 1e6:.1f} MB" if n >= 100_000 else f"{max(n, 0) / 1e3:.0f} KB"
+
+
+def _when(ms: int | None) -> str:
+    return datetime.fromtimestamp(ms / 1000).astimezone().strftime("%Y-%m-%d %H:%M") if ms else "never"
+
+
+def as_text(info: DataInfo) -> str:
+    """A plain description for people and for models alike."""
+    lines = [
+        f"Your chat archive is saved on this computer in: {info.folder}",
+        f"  Archive file: {info.archive} ({_mb(info.archive_bytes)}, {info.chats} chats)",
+    ]
+    if info.usage_log_bytes is not None:
+        lines.append(
+            f"  Usage log: {info.usage_log} ({_mb(info.usage_log_bytes)}; tool names, times and counts only,"
+            " never what was searched or found)"
+        )
+    else:
+        lines.append("  Usage log: none yet")
+    lines += ["", "ChatRecall reads (never changes) your chats from:"]
+    for a in info.apps:
+        if a.reads_from is None:
+            lines.append(f"  {a.label}: not found on this computer")
+            continue
+        deleted = f", {a.deleted_in_app} deleted in {a.label} but kept here" if a.deleted_in_app else ""
+        lines.append(f"  {a.label}: {a.reads_from}")
+        lines.append(
+            f"    {a.chats} chats saved ({a.messages} messages{deleted}); last new save: {_when(a.last_save)}"
+        )
+    lines += ["", "Nothing is sent anywhere: ChatRecall makes no network connections."]
+    return "\n".join(lines)
+
+
+def open_folder(folder: Path) -> None:
+    """Show a folder in Finder / Explorer / the desktop's file manager."""
+    if sys.platform == "darwin":
+        subprocess.run(["open", str(folder)], check=True)
+    elif sys.platform.startswith("win"):
+        os.startfile(str(folder))  # type: ignore[attr-defined]  # noqa: S606 - opens a folder we chose
+    else:
+        subprocess.run(["xdg-open", str(folder)], check=True)

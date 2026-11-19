@@ -213,7 +213,7 @@ def test_search_formats_hits_for_models(filled):
     assert 'Chat 1: "Garden script" (Jan app, ' in text
     assert "User: Write a Python script that waters my garden" in text
     assert "[" not in text
-    assert text.endswith("call recall_conversation with its chat ID.")
+    assert text.endswith("don't ask the user whether to open it.")
     assert (stats.results, stats.query_chars, stats.match) == (1, 6, "all")
 
 
@@ -247,6 +247,25 @@ def test_search_skips_the_question_being_asked(filled):
     )
     text, _ = call(filled, query="garden")
     assert "Current chat" not in text and "Garden script" in text
+
+
+def test_search_skips_the_question_being_asked_in_lmstudio(archive):
+    """LM Studio messages have no time. Only an unanswered question first seen just now is skipped."""
+    old = conv("old", title="Old garden chat", created_at=1_767_225_600_000)
+    archive.clock = lambda: NOW - 600_000  # first saved 10 minutes ago
+    archive.sync_conversation(old, msgs("garden one", "garden two", "ok", "ok"))
+    archive.clock = lambda: NOW - 5_000  # 5 seconds ago:
+    # a whole history imported, a chat that just got its reply, and a new question with no reply yet
+    archive.sync_conversation(
+        conv("fresh", title="Imported just now"), msgs("garden a", "garden b", "x", "y")
+    )
+    archive.sync_conversation(conv("dog", title="Dog"), msgs("garden dog Biscuit", "garden beagle tips"))
+    archive.sync_conversation(old, msgs("garden one", "garden two", "ok", "ok", "search garden"))
+    text, _ = call(archive, query="garden")
+    assert "search garden" not in text  # the question being asked
+    assert "garden one" in text and "garden a" in text  # a history imported just now is still found
+    assert "garden dog Biscuit" in text and "garden beagle tips" in text  # a just-answered chat too
+    assert '"Old garden chat" (LM Studio app, 20' in text  # the chat's date stands in
 
 
 def test_search_bad_arguments(filled):
@@ -330,17 +349,17 @@ def test_read_conversation_errors(filled):
 def with_lookup(archive):
     """An original chat, then a newer chat in which the model looked the original up."""
     archive.sync_conversation(
-        conv("trip", source="jan", title="Asheville trip", updated_at=1_000),
-        msgs("Plan my Asheville weekend", "Sunday: hike Graveyard Fields", created_at=1_000),
+        conv("trip", source="jan", title="Riverton trip", updated_at=1_000),
+        msgs("Plan my Riverton weekend", "Sunday: hike Falls Trail", created_at=1_000),
     )
-    lookup = msgs("What did we plan for Asheville?", "On Sunday you hike Graveyard Fields.", created_at=2_000)
+    lookup = msgs("What did we plan for Riverton?", "On Sunday you hike Falls Trail.", created_at=2_000)
     lookup[1] = MessageIn(
         "1", 1, "assistant", lookup[1].content, created_at=2_000, metadata={"tools_used": ["recall_search"]}
     )
-    archive.sync_conversation(conv("ask", source="jan", title="Asheville Sunday", updated_at=2_000), lookup)
+    archive.sync_conversation(conv("ask", source="jan", title="Riverton Sunday", updated_at=2_000), lookup)
     archive.sync_conversation(  # other tools don't make a lookup chat
-        conv("web", source="jan", title="Asheville weather", updated_at=3_000),
-        [MessageIn("0", 0, "assistant", "Asheville is sunny", metadata={"tools_used": ["web_search"]})],
+        conv("web", source="jan", title="Riverton weather", updated_at=3_000),
+        [MessageIn("0", 0, "assistant", "Riverton is sunny", metadata={"tools_used": ["web_search"]})],
     )
     return archive
 
@@ -351,23 +370,71 @@ def test_lookup_chats_are_detected(with_lookup):
     assert tools.lookup_chat_ids(with_lookup.conn, set()) == set()
 
 
-def test_search_puts_original_chats_before_lookups(with_lookup):
-    text, _ = call(with_lookup, query="Graveyard Fields")
+def test_search_names_lookups_in_one_line_when_originals_exist(with_lookup):
+    text, stats = call(with_lookup, query="Falls Trail")
+    results = [b for b in text.split("\n\n") if b[:2] == "1."]
+    assert results[0].startswith('1. Chat 1: "Riverton trip" (Jan app, ')
+    assert "Chat 2:" not in text and "Riverton Sunday" not in text  # the lookup's tempting title is gone
+    assert "Also mentioned in 1 earlier lookup (chat 2), which only repeat other chats" in text
+    assert stats.results == 1
+
+
+def test_search_lists_lookups_when_there_is_nothing_else(with_lookup):
+    text, _ = call(with_lookup, query="did")  # only in the lookup chat
+    assert 'Chat 2: "Riverton Sunday" (Jan app, ' in text and "; a lookup of earlier chats)" in text
+    assert "prefer the original chats" in text and "Also mentioned in" not in text
+
+
+def test_search_shows_each_chats_best_match_first(archive):
+    """Seen in the Phase 4 acceptance test: failed attempts repeating the question filled every place."""
+    archive.sync_conversation(
+        conv("noisy", title="Asked twice"), msgs("dog breed?", "dog breed!", "dog breed??", "x")
+    )
+    archive.sync_conversation(conv("real", title="The real one"), msgs("we chose a beagle dog breed", "nice"))
+    text, _ = call(archive, query="dog breed", limit=2)
+    assert "Asked twice" in text and "The real one" in text
+
+
+def test_search_finds_originals_that_lack_some_words(archive):
+    """Seen in the Phase 4 acceptance test: only lookup chats repeat the question word for word."""
+    archive.sync_conversation(
+        conv("trip", source="jan", title="Riverton trip", updated_at=1_000),
+        msgs("Plan my Riverton weekend", "Day 2: hike Falls Trail", created_at=1_000),
+    )
+    q = "What did we plan for Sunday on my Riverton trip?"
+    ask = msgs(q, "Looked it up.", created_at=2_000)
+    ask[1] = MessageIn(
+        "1", 1, "assistant", "Looked it up.", created_at=2_000, metadata={"tools_used": ["recall_search"]}
+    )
+    archive.sync_conversation(conv("ask", source="jan", title="Riverton Sunday"), ask)
+    text, stats = call(archive, query="Riverton Sunday trip plan")
+    assert stats.match == "all+any"
+    assert "original chats containing some of them come first" in text
+    first = text.split("\n\n")[1]
+    assert first.startswith('1. Chat 1: "Riverton trip"')
+    assert "Also mentioned in 1 earlier lookup (chat 2)" in text  # named, not listed
+
+
+def test_search_adds_partial_matches_after_full_ones(archive):
+    """Seen in the Phase 4 acceptance test: the name was only in a message lacking one search word."""
+    archive.sync_conversation(
+        conv("dog", title="Dog"),
+        msgs("I'd like a dog and I'd name her Biscuit", "A beagle is a lovely breed of dog, good name too"),
+    )
+    text, stats = call(archive, query="dog breed name")
+    assert stats.match == "all+any" and stats.results == 2
+    assert "Messages containing all the words come first" in text
     first, second = text.split("\n\n")[1:3]
-    assert first.startswith('1. Chat 1: "Asheville trip" (Jan app, ')
-    assert second.startswith('2. Chat 2: "Asheville Sunday"') and "a lookup of earlier chats" in second
-    assert "prefer the original chats" in text
-    text, _ = call(with_lookup, query="Graveyard", limit=1)  # the original wins the only slot
-    assert "Chat 1:" in text and "Chat 2:" not in text and "prefer the original" not in text
+    assert "beagle" in first and "Biscuit" in second
 
 
 def test_list_puts_original_chats_before_lookups(with_lookup):
-    text, _ = call(with_lookup, "recall_list", title="Asheville")
+    text, _ = call(with_lookup, "recall_list", title="Riverton")
     lines = text.splitlines()
     assert "listed last (prefer the originals)" in lines[0]
-    assert lines[2].startswith('Chat 3: "Asheville weather"')  # most recent original first
-    assert lines[3].startswith('Chat 1: "Asheville trip"')
-    assert lines[4].startswith('Chat 2: "Asheville Sunday"') and lines[4].endswith(
+    assert lines[2].startswith('Chat 3: "Riverton weather"')  # most recent original first
+    assert lines[3].startswith('Chat 1: "Riverton trip"')
+    assert lines[4].startswith('Chat 2: "Riverton Sunday"') and lines[4].endswith(
         "; a lookup of earlier chats)"
     )
 
@@ -377,6 +444,25 @@ def test_reading_a_lookup_chat_says_so(with_lookup):
     assert "the original chats are the better source" in text
     text, _ = call(with_lookup, "recall_conversation", id=1)
     assert "better source" not in text
+
+
+def test_recall_info_says_where_data_lives(filled, db_path):
+    text, stats = call(filled, "recall_info", ctx_kw={"db_path": db_path})
+    assert text.startswith(f"Your chat archive is saved on this computer in: {db_path.parent}")
+    assert f"Archive file: {db_path} (" in text and "2 chats)" in text
+    assert "Jan: not found on this computer" in text  # the test's fake home has no Jan
+    assert "makes no network connections" in text
+    assert stats.results == 2
+    with pytest.raises(ToolError):
+        call(filled, "recall_info")  # no data path known
+
+
+def test_recall_info_does_not_make_a_lookup_chat(archive):
+    archive.sync_conversation(
+        conv("where", source="jan"),
+        [MessageIn("0", 0, "assistant", "It's in your folder", metadata={"tools_used": ["recall_info"]})],
+    )
+    assert tools.lookup_chat_ids(archive.conn) == set()
 
 
 # ------------------------------------------------------------------------------------ server + usage log
@@ -441,6 +527,7 @@ def test_tool_definitions_are_written_for_small_models(filled):
     assert search_def["inputSchema"]["required"] == ["query"]
     assert "pick up where we left off" in search_def["description"]
     assert "Search first, before saying you don't know" in search_def["description"]
+    assert "what was I thinking about getting?" in search_def["description"]
     assert "Leave this out" in search_def["inputSchema"]["properties"]["app"]["description"]
     assert defs["recall_conversation"]["inputSchema"]["required"] == ["id"]
     assert all(d["annotations"]["readOnlyHint"] is True for d in defs.values())
@@ -494,6 +581,22 @@ def test_saver_catches_up_then_picks_up_changes(db_path, jan_data):
     assert not saver.is_alive()
 
 
+def test_saver_saves_both_apps(db_path, jan_data, tmp_path):
+    lms = tmp_path / "lms" / "conversations"
+    shutil.copytree(Path(__file__).parent / "fixtures" / "lmstudio" / "conversations", lms)
+    open_database(db_path).close()
+    saver = Saver(db_path, jan_data, lmstudio_dir=lms, interval=0.05)
+    saver.start()
+    try:
+        assert wait_for(lambda: saver.rounds >= 1)
+    finally:
+        saver.stop()
+    conn = open_database(db_path)
+    by_app = {r[0]: r[1] for r in conn.execute("SELECT source, COUNT(*) FROM conversations GROUP BY source")}
+    assert by_app == {"jan": 4, "lmstudio": 4}
+    conn.close()
+
+
 def test_two_savers_share_one_archive(db_path, jan_data):
     open_database(db_path).close()
     savers = [Saver(db_path, jan_data, interval=0.01) for _ in range(2)]
@@ -515,7 +618,8 @@ def test_two_savers_share_one_archive(db_path, jan_data):
     conn.close()
 
 
-def test_saver_waits_quietly_when_jan_is_missing(db_path, tmp_path, caplog):
+def test_saver_waits_quietly_when_apps_are_missing(db_path, tmp_path, caplog):
+    caplog.set_level("INFO", logger="chatrecall.mcp")
     open_database(db_path).close()
     saver = Saver(db_path, tmp_path / "no-jan-here", interval=0.01)
     saver.start()
@@ -523,7 +627,8 @@ def test_saver_waits_quietly_when_jan_is_missing(db_path, tmp_path, caplog):
         assert wait_for(lambda: saver.rounds >= 3)
     finally:
         saver.stop()
-    assert sum("wasn't found" in r.message for r in caplog.records) == 1
+    assert sum("Jan's chats weren't found" in r.message for r in caplog.records) == 1
+    assert sum("LM Studio's chats weren't found" in r.message for r in caplog.records) == 1
 
 
 # ------------------------------------------------------------------------------------------------- CLI
@@ -538,6 +643,25 @@ def test_mcp_config_prints_entry_for_this_python(capsys, tmp_path):
     assert entry["args"] == ["-m", "chatrecall", "mcp"] and "active" not in entry
     assert cli.main(["mcp-config", "jan"]) == 0
     assert "Settings → MCP Servers" in capsys.readouterr().out
+
+
+def test_where_and_open(filled, db_path, capsys, monkeypatch, tmp_path):
+    assert cli.main(["--db", str(db_path), "where"]) == 0
+    out = capsys.readouterr().out
+    assert f"saved on this computer in: {db_path.parent}" in out and "LM Studio: not found" in out
+    assert cli.main(["--db", str(db_path), "where", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["archive"] == str(db_path) and {a["app"] for a in data["apps"]} == {"jan", "lmstudio"}
+    missing = tmp_path / "nowhere" / "x.db"
+    assert cli.main(["--db", str(missing), "where"]) == 0
+    assert "doesn't exist yet" in capsys.readouterr().out and not missing.exists()
+
+    opened = []
+    monkeypatch.setattr("chatrecall.where.open_folder", opened.append)
+    assert cli.main(["--db", str(db_path), "open"]) == 0
+    assert opened == [db_path.parent]
+    assert cli.main(["--db", str(missing), "open"]) == 1
+    assert "doesn't exist yet" in capsys.readouterr().err
 
 
 def test_mcp_rejects_bad_options(capsys):

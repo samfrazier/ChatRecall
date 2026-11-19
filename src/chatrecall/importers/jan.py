@@ -19,19 +19,29 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
-from chatrecall.core.archive import Archive, SyncResult
+from chatrecall.core.archive import Archive
 from chatrecall.core.models import ROLES, ConversationIn, MessageIn
+from chatrecall.importers.base import (
+    ChatData,
+    ChatOutcome,
+    ChatUnreadable,
+    SyncReport,
+    files_fingerprint,
+    recently_modified,
+    sync_source,
+)
 
 SOURCE = "jan"
+_FILES = ("thread.json", "messages.jsonl")
 
-# Files modified this recently might still be changing within the filesystem's timestamp resolution,
-# so their fingerprint isn't trusted: the chat is re-read on the next sync.
-_RECENT_NS = 2_000_000_000
+# Names from before the shared sync loop existed.
+ThreadUnreadable = ChatUnreadable
+ThreadOutcome = ChatOutcome
+JanSyncReport = SyncReport
 
 
 # ---------------------------------------------------------------------------------------------- locating
@@ -97,39 +107,19 @@ def find_data_dir(
 
 
 # ---------------------------------------------------------------------------------------------- reading
-class ThreadUnreadable(Exception):
-    """The chat can't be read right now. The message is a short reason with no chat content."""
-
-
-@dataclass(frozen=True)
-class JanThread:
-    conversation: ConversationIn
-    messages: list[MessageIn]
-    fingerprint: str
-    skipped_lines: int  # lines not imported (not "ready", or an unknown role)
+class JanThread(ChatData):
+    @property
+    def skipped_lines(self) -> int:  # lines not imported (not "ready", or an unknown role)
+        return self.skipped
 
 
 def fingerprint(thread_dir: Path) -> str:
     """Sizes and modified times of a thread's files. If it's unchanged, the files are unchanged."""
-    parts = []
-    for name in ("thread.json", "messages.jsonl"):
-        try:
-            st = (thread_dir / name).stat()
-        except FileNotFoundError:
-            parts.append(f"{name}:-")
-        else:
-            parts.append(f"{name}:{st.st_size}:{st.st_mtime_ns}")
-    return "|".join(parts)
+    return files_fingerprint([thread_dir / n for n in _FILES])
 
 
 def _recently_modified(thread_dir: Path, now_ns: int) -> bool:
-    for name in ("thread.json", "messages.jsonl"):
-        try:
-            if now_ns - (thread_dir / name).stat().st_mtime_ns < _RECENT_NS:
-                return True
-        except FileNotFoundError:
-            pass
-    return False
+    return recently_modified([thread_dir / n for n in _FILES], now_ns)
 
 
 def _to_ms(value: object) -> int | None:
@@ -268,32 +258,27 @@ def read_thread(thread_dir: Path) -> JanThread:
 
 # ---------------------------------------------------------------------------------------------- syncing
 @dataclass(frozen=True)
-class ThreadOutcome:
-    source_id: str
-    status: str  # "new", "changed", "unchanged", "skipped" or "deleted"
-    result: SyncResult | None = None
-    reason: str | None = None  # why it was skipped (never contains chat text)
+class JanSource:
+    location: Path  # the data folder that contains threads/
+    name: str = SOURCE
 
+    def list_chats(self) -> list[tuple[str, Path]]:
+        try:
+            folders = sorted(
+                p for p in (self.location / "threads").iterdir() if p.is_dir() and not p.name.startswith(".")
+            )
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        return [(f.name, f) for f in folders]
 
-@dataclass
-class JanSyncReport:
-    data_dir: Path
-    threads: list[ThreadOutcome] = field(default_factory=list)
-    # True when threads/ was missing or empty, so no chats were marked deleted (safety guard).
-    deletion_guard: bool = False
+    def fingerprint(self, path: Path) -> str:
+        return fingerprint(path)
 
-    def count(self, status: str) -> int:
-        return sum(1 for t in self.threads if t.status == status)
+    def files(self, path: Path) -> list[Path]:
+        return [path / n for n in _FILES]
 
-    def total(self, attr: str) -> int:
-        return sum(getattr(t.result, attr) for t in self.threads if t.result is not None)
-
-    def summary(self) -> dict:
-        return {
-            "checked": sum(1 for t in self.threads if t.status != "deleted"),
-            **{s: self.count(s) for s in ("new", "changed", "unchanged", "skipped", "deleted")},
-            **{f"messages_{a}": self.total(a) for a in ("added", "revised", "restored", "superseded")},
-        }
+    def read(self, chat_id: str, path: Path) -> ChatData:
+        return read_thread(path)
 
 
 def sync(
@@ -303,67 +288,11 @@ def sync(
     full: bool = False,
     mirror_deletions: bool = False,
     record: str = "always",
-) -> JanSyncReport:
+) -> SyncReport:
     """Bring the archive up to date with Jan's chats. Never writes to Jan's files.
 
-    ``full`` re-reads every chat instead of skipping the ones whose files look unchanged.
-    ``mirror_deletions`` permanently deletes archived chats that were deleted in Jan (default: keep
-    them, marked as deleted). ``record`` is ``"always"`` or ``"changes"``: whether to log this run in
-    ``sync_runs`` even when nothing changed (the MCP server polls every few seconds, so it uses
-    ``"changes"``).
+    See :func:`chatrecall.importers.base.sync_source` for the options.
     """
-    started = archive.clock()
-    report = JanSyncReport(data_dir=data_dir)
-    threads_dir = data_dir / "threads"
-    try:
-        folders = sorted(p for p in threads_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
-    except (FileNotFoundError, NotADirectoryError):
-        folders = []
-
-    for folder in folders:
-        source_id = folder.name
-        fp = fingerprint(folder)
-        known = archive.get_conversation(SOURCE, source_id)
-        if (
-            not full
-            and known is not None
-            and known.source_deleted_at is None
-            and archive.sync_fingerprint(SOURCE, source_id) == fp
-        ):
-            report.threads.append(ThreadOutcome(source_id, "unchanged"))
-            continue
-        try:
-            thread = read_thread(folder)
-        except ThreadUnreadable as e:
-            report.threads.append(ThreadOutcome(source_id, "skipped", reason=str(e)))
-            continue
-        result = archive.sync_conversation(thread.conversation, thread.messages)
-        status = "new" if result.created else "changed" if result.changed else "unchanged"
-        report.threads.append(ThreadOutcome(source_id, status, result))
-        stored = "" if _recently_modified(folder, time.time_ns()) else thread.fingerprint
-        archive.set_sync_fingerprint(SOURCE, source_id, stored)
-
-    # Chats whose folder is gone stay in the archive, marked as deleted in Jan. If threads/ is missing
-    # or empty (unplugged drive, Jan reinstalling), assume something is wrong and mark nothing.
-    present = {f.name for f in folders}
-    # When mirroring, chats already marked as deleted by earlier syncs go too.
-    gone = archive.active_source_ids(SOURCE, include_deleted=mirror_deletions) - present
-    if not folders:
-        report.deletion_guard = bool(gone)
-    else:
-        for source_id in sorted(gone):
-            if mirror_deletions:
-                conv = archive.get_conversation(SOURCE, source_id)
-                if conv is not None:
-                    archive.delete_conversation(conv.id)
-            else:
-                archive.mark_source_deleted(SOURCE, source_id)
-                archive.clear_sync_fingerprint(SOURCE, source_id)
-            report.threads.append(ThreadOutcome(source_id, "deleted"))
-        if mirror_deletions and gone:
-            archive.erase_leftovers()
-
-    summary = report.summary()
-    if record == "always" or any(summary[k] for k in ("new", "changed", "deleted")):
-        archive.record_sync_run(SOURCE, started, archive.clock(), summary)
-    return report
+    return sync_source(
+        archive, JanSource(data_dir), full=full, mirror_deletions=mirror_deletions, record=record
+    )

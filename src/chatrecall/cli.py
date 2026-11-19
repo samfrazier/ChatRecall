@@ -1,12 +1,14 @@
 """The ``chatrecall`` command.
 
-    chatrecall sync                  import new or changed chats from Jan
+    chatrecall sync                  import new or changed chats from Jan and LM Studio
     chatrecall search WORDS          keyword search across every archived chat
     chatrecall list                  one line per chat
     chatrecall show ID               print one chat
     chatrecall export ID --format md export chats as Markdown, JSON or JSONL
     chatrecall status                where the archive is and what's in it
     chatrecall delete ID             permanently delete one chat from the archive
+    chatrecall where                 where your data is saved and where chats are read from
+    chatrecall open                  open the data folder in Finder / Explorer / your file manager
     chatrecall mcp                   run as an MCP server (started by a chat app, not by hand)
     chatrecall mcp-config jan        print the entry to add in a chat app's MCP settings
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
@@ -29,7 +32,7 @@ from chatrecall.core import SCHEMA_VERSION, Archive, default_database_path, open
 from chatrecall.core.database import DatabaseError
 from chatrecall.core.models import StoredConversation
 from chatrecall.export import FORMATS, ROLE_NAMES, app_name, conversation_record, filename, render
-from chatrecall.importers import jan
+from chatrecall.importers import apps
 
 
 class CommandError(Exception):
@@ -86,35 +89,47 @@ def _out(text: str = "") -> None:
 
 
 # ---------------------------------------------------------------------------------------------- commands
+def _overrides(args: argparse.Namespace) -> dict[str, str | None]:
+    return {"jan": getattr(args, "jan_dir", None), "lmstudio": getattr(args, "lmstudio_dir", None)}
+
+
 def cmd_sync(args: argparse.Namespace) -> int:
-    location = jan.find_data_dir(args.jan_dir)
-    if location is None:
-        if args.jan_dir:
-            raise CommandError(f"No Jan chats folder (threads/) found in {args.jan_dir}.")
-        raise CommandError(
-            "Jan's data folder wasn't found. If Jan stores chats elsewhere, pass --jan-dir PATH."
-        )
+    only = None if args.app == "all" else args.app
+    found = [f for f in apps.locate(_overrides(args)) if only is None or f.app.name == only]
+    for f in found:  # an explicit folder that holds no chats is a mistake worth stopping for
+        override = _overrides(args).get(f.app.name)
+        if override and f.data_dir is None:
+            raise CommandError(f"No {f.app.label} chats found in {override}.")
+    if not any(f.data_dir for f in found):
+        names = " or ".join(f.app.label for f in found)
+        options = " or ".join(f"{f.app.option} PATH" for f in found)
+        raise CommandError(f"No {names} chats were found. If they're stored elsewhere, pass {options}.")
 
     with _open(args) as archive:
-        report = jan.sync(archive, location.data_dir, full=args.full, mirror_deletions=args.mirror_deletions)
-        s = report.summary()
-        _out(f"Jan ({location.data_dir}, found via {location.found_by})")
-        _out(
-            f"  {_plural(s['checked'], 'chat')} checked: {s['new']} new, {s['changed']} changed, "
-            f"{s['unchanged']} unchanged, {s['skipped']} skipped"
-        )
-        _out(
-            f"  Messages: {s['messages_added']} added, {s['messages_revised']} revised, "
-            f"{s['messages_restored']} restored, {s['messages_superseded']} no longer in Jan (kept)"
-        )
-        if s["deleted"]:
-            kept = "also deleted from the archive" if args.mirror_deletions else "kept in the archive"
-            _out(f"  {_plural(s['deleted'], 'chat')} deleted in Jan ({kept})")
-        for t in report.threads:
-            if t.status == "skipped":
-                _out(f"  Skipped {_short(t.source_id)}: {t.reason}. It will be retried on the next sync.")
-        if report.deletion_guard:
-            _out("  Jan's threads folder is missing or empty, so no chats were marked as deleted.")
+        for f in found:
+            label = f.app.label
+            if f.data_dir is None:
+                _out(f"{label}: not found on this computer (skipped)")
+                continue
+            report = f.app.sync(archive, f.data_dir, full=args.full, mirror_deletions=args.mirror_deletions)
+            s = report.summary()
+            _out(f"{label} ({f.data_dir}, found via {f.found_by})")
+            _out(
+                f"  {_plural(s['checked'], 'chat')} checked: {s['new']} new, {s['changed']} changed, "
+                f"{s['unchanged']} unchanged, {s['skipped']} skipped"
+            )
+            _out(
+                f"  Messages: {s['messages_added']} added, {s['messages_revised']} revised, "
+                f"{s['messages_restored']} restored, {s['messages_superseded']} no longer in {label} (kept)"
+            )
+            if s["deleted"]:
+                kept = "also deleted from the archive" if args.mirror_deletions else "kept in the archive"
+                _out(f"  {_plural(s['deleted'], 'chat')} deleted in {label} ({kept})")
+            for t in report.chats:
+                if t.status == "skipped":
+                    _out(f"  Skipped {_short(t.source_id)}: {t.reason}. It will be retried on the next sync.")
+            if report.deletion_guard:
+                _out(f"  {label}'s chat folder is missing or empty, so no chats were marked as deleted.")
         return 0
 
 
@@ -198,7 +213,8 @@ def cmd_search(args: argparse.Namespace) -> int:
             return 0
         for h in hits:
             old = " · earlier version" if not h.is_current else ""
-            when = f" · {_local(h.created_at)}" if h.created_at else ""
+            shown = h.created_at or h.chat_time
+            when = f" · {_local(shown)}" if shown else ""
             _out(
                 f"[{h.conversation_id}] {h.conversation_title or '(untitled)'} · {app_name(h.source)}"
                 f" · {ROLE_NAMES.get(h.role, h.role)}{when}{old}"
@@ -330,6 +346,60 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 0
 
 
+def cmd_where(args: argparse.Namespace) -> int:
+    from chatrecall import where
+
+    path = _db_path(args)
+    if path.exists():
+        with _open(args) as archive:
+            info = where.describe(path, archive.conn, _overrides(args))
+    else:
+        info = where.describe(path, None, _overrides(args))
+    if args.json:
+        _out(
+            json.dumps(
+                {
+                    "folder": str(info.folder),
+                    "archive": str(info.archive),
+                    "archive_bytes": info.archive_bytes,
+                    "usage_log": str(info.usage_log) if info.usage_log_bytes is not None else None,
+                    "apps": [
+                        {
+                            "app": a.name,
+                            "reads_from": str(a.reads_from) if a.reads_from else None,
+                            "found_by": a.found_by,
+                            "chats": a.chats,
+                            "messages": a.messages,
+                            "deleted_in_app": a.deleted_in_app,
+                            "last_save": a.last_save,
+                        }
+                        for a in info.apps
+                    ],
+                },
+                indent=2,
+            )
+        )
+        return 0
+    _out(where.as_text(info))
+    if not path.exists():
+        _out("\n(The archive file doesn't exist yet: run `chatrecall sync`.)")
+    return 0
+
+
+def cmd_open(args: argparse.Namespace) -> int:
+    from chatrecall import where
+
+    folder = _db_path(args).parent
+    if not folder.is_dir():
+        raise CommandError(f"{folder} doesn't exist yet: run `chatrecall sync` first.")
+    try:
+        where.open_folder(folder)
+    except (OSError, subprocess.CalledProcessError) as e:
+        raise CommandError(f"Couldn't open {folder} ({e}). You can open it yourself.") from None
+    _out(f"Opened {folder}")
+    return 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     from chatrecall.mcp import server, tools
 
@@ -352,6 +422,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
             usage_log_path=usage_log,
             sync=not args.no_sync,
             jan_dir=args.jan_dir,
+            lmstudio_dir=args.lmstudio_dir,
             interval=args.interval,
             mirror_deletions=args.mirror_deletions,
         )
@@ -407,13 +478,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--db", metavar="PATH", help="archive database to use (default: per-OS data folder)")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
-    p = sub.add_parser("sync", help="import new or changed chats from Jan")
+    p = sub.add_parser("sync", help="import new or changed chats from Jan and LM Studio")
+    p.add_argument(
+        "--app", choices=("all", *apps.APPS), default="all", help="which app to sync (default: all found)"
+    )
     p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
+    p.add_argument(
+        "--lmstudio-dir",
+        metavar="PATH",
+        help="LM Studio's home or conversations folder, if not found automatically",
+    )
     p.add_argument("--full", action="store_true", help="re-read every chat, even ones that look unchanged")
     p.add_argument(
         "--mirror-deletions",
         action="store_true",
-        help="permanently delete archived chats that were deleted in Jan (default: keep them)",
+        help="permanently delete archived chats that were deleted in their app (default: keep them)",
     )
     p.set_defaults(func=cmd_sync)
 
@@ -453,6 +532,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status", help="show where the archive is and what's in it")
     p.set_defaults(func=cmd_status)
 
+    p = sub.add_parser("where", help="where your data is saved and where chats are read from")
+    p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
+    p.add_argument("--lmstudio-dir", metavar="PATH", help="LM Studio's home or conversations folder")
+    p.add_argument("--json", action="store_true", help="output JSON")
+    p.set_defaults(func=cmd_where)
+
+    p = sub.add_parser("open", help="open the data folder in Finder / Explorer / your file manager")
+    p.set_defaults(func=cmd_open)
+
     p = sub.add_parser("mcp", help="run as an MCP server over stdio (started by a chat app)")
     p.add_argument("--tools", metavar="NAMES", help="comma-separated tools to offer (default: all)")
     p.add_argument(
@@ -466,9 +554,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
     p.add_argument(
+        "--lmstudio-dir",
+        metavar="PATH",
+        help="LM Studio's home or conversations folder, if not found automatically",
+    )
+    p.add_argument(
         "--mirror-deletions",
         action="store_true",
-        help="permanently delete archived chats that were deleted in Jan (default: keep them)",
+        help="permanently delete archived chats that were deleted in their app (default: keep them)",
     )
     p.set_defaults(func=cmd_mcp)
 

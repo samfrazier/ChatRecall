@@ -31,6 +31,7 @@ class SearchHit:
     score: float  # higher is more relevant
     is_current: bool
     created_at: int | None
+    chat_time: int | None = None  # the chat's last activity (or start): a date for messages without one
 
 
 def build_match_query(text: str, *, any_words: bool = False) -> str | None:
@@ -64,7 +65,10 @@ def search(
 
     By default only current message text is searched; older revisions and the model's
     "thinking" text are opt-in. ``marks`` surround matched words in snippets. ``created_before``
-    (ms) skips messages created at or after that time; messages with no time are kept.
+    (ms) skips messages created at or after that time: the question being asked right now. Messages
+    with no time of their own (LM Studio) are skipped only if they're a user message that ChatRecall
+    first saw after that time *and* is still the last message of its chat (a question with no reply
+    yet). A recent chat that already has its reply stays findable.
     """
     query = build_match_query(text, any_words=any_words)
     if query is None or limit <= 0:
@@ -72,7 +76,7 @@ def search(
     columns = "{content thinking}" if include_thinking else "{content}"
     sql = [
         "SELECT m.id, m.conversation_id, c.source, c.source_id, c.title, m.key, m.revision, m.position,",
-        "       m.role, m.superseded_at, m.created_at,",
+        "       m.role, m.superseded_at, m.created_at, COALESCE(c.updated_at, c.created_at) AS chat_time,",
         "       snippet(messages_fts, -1, ?, ?, '…', ?) AS snip, bm25(messages_fts) AS rank",
         "FROM messages_fts",
         "JOIN messages m ON m.id = messages_fts.rowid",
@@ -86,8 +90,12 @@ def search(
         sql.append("AND c.source = ?")
         params.append(source)
     if created_before is not None:
-        sql.append("AND (m.created_at IS NULL OR m.created_at < ?)")
-        params.append(created_before)
+        sql.append(
+            "AND NOT (CASE WHEN m.created_at IS NOT NULL THEN m.created_at >= ?"
+            " ELSE m.role = 'user' AND m.first_seen_at >= ? AND m.position = (SELECT MAX(p.position)"
+            " FROM messages p WHERE p.conversation_id = m.conversation_id AND p.superseded_at IS NULL) END)"
+        )
+        params += [created_before, created_before]
     if conversation_id is not None:
         sql.append("AND m.conversation_id = ?")
         params.append(conversation_id)
@@ -109,6 +117,7 @@ def search(
             score=-r["rank"],
             is_current=r["superseded_at"] is None,
             created_at=r["created_at"],
+            chat_time=r["chat_time"],
         )
         for r in conn.execute("\n".join(sql), params)
     ]

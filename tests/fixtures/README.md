@@ -6,6 +6,7 @@ Synthetic chats only. **Never put real conversations here.** Regenerate with `py
 |---|---|---|
 | `jan/` | Jan 0.8.7 data folder (`settings.json` + `data/threads/<id>/thread.json` + `messages.jsonl`) | Confirmed structure (see `docs/formats.md`) |
 | `lmstudio/conversations/` | LM Studio 0.4.26 `<13-digit id>.conversation.json` | Confirmed structure, including `edited: true` on an edited user message |
+| `lmstudio/conversations/1767744000000` | A reply that calls a tool (`toolCallRequest` / `toolCallResult` items, `toolStatus` and `requestConfirmToolCall` steps), shaped like LM Studio's real output on 2026-11-19 | Confirmed structure; the result text must never be imported |
 | `lmstudio/before_edit/` | The bike chat as it looked *before* an edit overwrote message [2] and reply [3] | For revision tests: swap it in to simulate LM Studio overwriting a chat |
 | `lmstudio/provisional/` | A message with 2 versions (`currentlySelected: 1`) | **Provisional**: never seen in real data, even after regenerating |
 
