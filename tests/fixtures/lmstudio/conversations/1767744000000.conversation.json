@@ -1,0 +1,306 @@
+{
+  "name": "Packing recall",
+  "pinned": false,
+  "createdAt": 1767744000000,
+  "preset": "",
+  "tokenCount": 90,
+  "userLastMessagedAt": 1767744010000,
+  "assistantLastMessagedAt": 1767744015000,
+  "systemPrompt": "",
+  "lastUsedModel": {
+    "identifier": "example/model-4b",
+    "indexedModelIdentifier": "example/model-4b",
+    "instanceLoadTimeConfig": {
+      "fields": [
+        {
+          "key": "llm.load.contextLength",
+          "value": 4096
+        },
+        {
+          "key": "llm.load.llama.flashAttention",
+          "value": true
+        },
+        {
+          "key": "llm.load.numExperts",
+          "value": 0
+        },
+        {
+          "key": "llm.load.offloadKVCacheToGpu",
+          "value": true
+        },
+        {
+          "key": "llm.load.llama.useFp16ForKVCache",
+          "value": false
+        }
+      ]
+    },
+    "instanceOperationTimeConfig": {
+      "fields": []
+    }
+  },
+  "messages": [
+    {
+      "versions": [
+        {
+          "type": "singleStep",
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "What did I pack for my hike?"
+            }
+          ]
+        }
+      ],
+      "currentlySelected": 0
+    },
+    {
+      "versions": [
+        {
+          "type": "multiStep",
+          "role": "assistant",
+          "senderInfo": {
+            "senderName": "example/model-4b"
+          },
+          "steps": [
+            {
+              "type": "contentBlock",
+              "stepIdentifier": "s8t",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Search their history.",
+                  "tokensCount": 5,
+                  "fromDraftModel": false,
+                  "isStructural": false
+                }
+              ],
+              "defaultShouldIncludeInContext": true,
+              "shouldIncludeInContext": true,
+              "style": {
+                "type": "thinking",
+                "ended": true,
+                "forceRenderAsPlainText": false,
+                "title": "Thought for 2 seconds"
+              },
+              "prefix": "<think>",
+              "suffix": "</think>"
+            },
+            {
+              "type": "contentBlock",
+              "stepIdentifier": "s8c",
+              "content": [
+                {
+                  "type": "toolCallRequest",
+                  "callId": 1,
+                  "toolCallRequestId": "123456789",
+                  "name": "recall_search",
+                  "parameters": {
+                    "query": "packing"
+                  },
+                  "pluginIdentifier": "mcp/chatrecall"
+                }
+              ],
+              "defaultShouldIncludeInContext": true,
+              "shouldIncludeInContext": true
+            },
+            {
+              "type": "requestConfirmToolCall",
+              "stepIdentifier": "s8q",
+              "requestId": "req-1",
+              "request": {
+                "type": "confirmToolCall",
+                "callId": 1,
+                "pluginIdentifier": "mcp/chatrecall",
+                "name": "recall_search",
+                "parameters": {
+                  "query": "packing"
+                }
+              },
+              "editingParams": "",
+              "editingDenyReason": "",
+              "showDenyReasonInput": false,
+              "showEditParamsInput": false,
+              "response": {
+                "type": "confirmToolCall",
+                "result": {
+                  "type": "allow",
+                  "toolArgsOverride": {
+                    "query": "packing"
+                  }
+                }
+              }
+            },
+            {
+              "type": "toolStatus",
+              "stepIdentifier": "s8s",
+              "callId": 1,
+              "statusState": {
+                "status": {
+                  "type": "toolCallSucceeded",
+                  "timeMs": 12
+                },
+                "customStatus": "",
+                "customWarnings": []
+              }
+            },
+            {
+              "type": "contentBlock",
+              "stepIdentifier": "s8r",
+              "content": [
+                {
+                  "type": "toolCallResult",
+                  "callId": 1,
+                  "toolCallRequestId": "123456789",
+                  "name": "recall_search",
+                  "content": "Found 1 matching message: TOOL-RESULT-TEXT-NOT-FOR-IMPORT"
+                }
+              ],
+              "defaultShouldIncludeInContext": true,
+              "shouldIncludeInContext": true
+            },
+            {
+              "type": "contentBlock",
+              "stepIdentifier": "s8a",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Your packing chat says: bring 3L of water.",
+                  "tokensCount": 10,
+                  "fromDraftModel": false,
+                  "isStructural": false
+                }
+              ],
+              "defaultShouldIncludeInContext": true,
+              "shouldIncludeInContext": true,
+              "genInfo": {
+                "identifier": "example/model-4b",
+                "indexedModelIdentifier": "example/model-4b",
+                "loadModelConfig": {
+                  "fields": [
+                    {
+                      "key": "llm.load.contextLength",
+                      "value": 4096
+                    },
+                    {
+                      "key": "llm.load.offloadKVCacheToGpu",
+                      "value": true
+                    }
+                  ]
+                },
+                "predictionConfig": {
+                  "fields": [
+                    {
+                      "key": "llm.prediction.temperature",
+                      "value": 0.8
+                    },
+                    {
+                      "key": "llm.prediction.maxPredictedTokens",
+                      "value": {
+                        "checked": false,
+                        "value": 1000
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.topKSampling",
+                      "value": 40
+                    },
+                    {
+                      "key": "llm.prediction.topPSampling",
+                      "value": {
+                        "checked": true,
+                        "value": 0.95
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.minPSampling",
+                      "value": {
+                        "checked": true,
+                        "value": 0.05
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.repeatPenalty",
+                      "value": {
+                        "checked": true,
+                        "value": 1.1
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.stopStrings",
+                      "value": []
+                    },
+                    {
+                      "key": "llm.prediction.tools",
+                      "value": {
+                        "type": "none"
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.reasoning.parsing",
+                      "value": {
+                        "enabled": true,
+                        "startString": "<think>",
+                        "endString": "</think>"
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.promptTemplate",
+                      "value": {
+                        "type": "jinja",
+                        "jinjaPromptTemplate": {
+                          "template": "{{ messages }}"
+                        },
+                        "stopStrings": []
+                      }
+                    },
+                    {
+                      "key": "llm.prediction.contextPrefill",
+                      "value": {
+                        "checked": false,
+                        "value": 0.0
+                      }
+                    }
+                  ]
+                },
+                "stats": {
+                  "stopReason": "eosFound",
+                  "tokensPerSecond": 28.4,
+                  "numGpuLayers": -1,
+                  "timeToFirstTokenSec": 0.31,
+                  "totalTimeSec": 2.2,
+                  "promptTokensCount": 30,
+                  "predictedTokensCount": 60,
+                  "totalTokensCount": 90
+                }
+              }
+            },
+            {
+              "type": "debugInfoBlock",
+              "stepIdentifier": "s8d",
+              "debugInfo": "Conversation naming technique: 'prompt'"
+            }
+          ]
+        }
+      ],
+      "currentlySelected": 0
+    }
+  ],
+  "usePerChatPredictionConfig": true,
+  "perChatPredictionConfig": {
+    "fields": [
+      {
+        "key": "llm.prediction.reasoning.parsing.enabled",
+        "value": true
+      }
+    ]
+  },
+  "clientInput": "",
+  "clientInputFiles": [],
+  "userFilesSizeBytes": 0,
+  "notes": [],
+  "plugins": [],
+  "pluginConfigs": {},
+  "disabledPluginTools": [],
+  "looseFiles": []
+}

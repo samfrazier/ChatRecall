@@ -176,8 +176,22 @@ counts are worth archiving.
 - **Match messages by position and compare content.** If the text at a position changes, save the new text as a new revision and **mark the old one superseded rather than deleting it**. If the chat gets shorter, mark the dropped messages superseded too
 - **ChatRecall only keeps pre-edit text if it saved it before LM Studio overwrote it.** Watching while the app is open (MCP server or always-on service) keeps almost every version; an occasional manual `chatrecall sync` only sees the latest state. Say this plainly in the docs
 
+### Tool calls ✅ (checked 2026-11-19: LM Studio with ChatRecall's MCP server, Gemma 4 E4B, 3 chats)
+- A tool call lives in the assistant's `steps`, as `contentBlock` steps whose `content[]` holds non-text items:
+  - `{"type": "toolCallRequest", "callId", "toolCallRequestId", "name", "parameters", "pluginIdentifier"}`: `name` is the tool (e.g. `recall_search`), `pluginIdentifier` the server (`mcp/chatrecall`)
+  - `{"type": "toolCallResult", "callId", "toolCallRequestId", "name", "content"}`: `content` is the tool's whole output as a string
+- Two more step types: `toolStatus` (`statusState.status.type`, e.g. `toolCallSucceeded`) and `requestConfirmToolCall` (the approval prompt and its answer)
+- `genInfo.predictionConfig` lists every tool **offered** to the model; that's not a call
+- LM Studio asks before each call (Proceed / Deny / Deny with reason, set per tool to "Ask"), with "always allow" options. No output limit was visible
+- Thinking blocks appear before and after the tool call (`style.type: "thinking"`)
+
+**Import rules this implies:**
+- Answer text = only `text` items of non-thinking `contentBlock` steps. **Never import `toolCallResult` content**: it repeats other chats (for ChatRecall's own tools, it's archived text)
+- Keep tool names from `toolCallRequest` items as `tools_used` (names only), so lookup chats are recognized as for Jan
+- Skip `toolStatus`, `requestConfirmToolCall` and `debugInfoBlock` steps
+
 ### Still unknown for LM Studio
-- Tool calls and attachments (expected step types `toolCallRequest` / `toolStatus` according to a [third-party exporter](https://www.lmstudio.ai/ceveyne/export-chat/files/dist/tools/common.js))
+- Attachments
 - Non-empty `systemPrompt`, and what a chat looks like while a reply is still generating
 
 ---

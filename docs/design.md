@@ -57,9 +57,10 @@ Ollama clients are deferred to a later release (Ollama is a runtime and has no u
 chatrecall/
 ├── src/chatrecall/
 │   ├── core/          database.py, archive.py, search.py, models.py, paths.py  (Phase 1)
-│   ├── importers/     jan.py (Phase 2), lmstudio.py  (ollama_clients.py later)
+│   ├── importers/     base.py (shared sync loop), apps.py, jan.py (Phase 2), lmstudio.py (Phase 4)
 │   ├── cli.py         the `chatrecall` command (Phase 2)
 │   ├── export.py      JSON / JSONL / Markdown export (Phase 2)
+│   ├── where.py       where your data is (Phase 4)
 │   ├── mcp/           protocol.py, tools.py, server.py  (Phase 3)
 │   └── memory/        retriever.py, embeddings.py, summarizer.py, context.py
 ├── tests/
@@ -147,3 +148,34 @@ automatically → ask Jan to recall something whenever you want.
   length only, never query text or results.
 - **Tests never see real chats:** an autouse fixture gives every test (and every server it starts) an empty
   fake home folder.
+
+## LM Studio and both apps (Phase 4)
+
+- **One sync loop** (`importers/base.py`): listing, fingerprints, "skip and retry" for unreadable chats, the
+  2-second distrust window, deletions with the empty-folder guard, opt-in mirroring and run records are shared.
+  Each app is a small `ChatSource` (list chats, fingerprint, files, read). `importers/apps.py` lists the apps for
+  the CLI, the server and `where`.
+- **LM Studio** (`importers/lmstudio.py`): found via `~/.lmstudio-home-pointer`, then `~/.lmstudio/conversations`;
+  chats in sidebar folders (subfolders) are found too. Messages are keyed by position, so an overwrite becomes a
+  revision and a shorter chat supersedes the dropped messages. The selected version is imported, others kept as
+  metadata. Answer text comes from `contentBlock` text items; thinking separately; tool calls keep only the tool
+  name (`tools_used`), and `toolCallResult` content is never imported (for ChatRecall's own tools it's archived
+  text). A last reply with no stop reason in a file modified in the last 2 minutes is treated as still being
+  written: left out, and the chat re-read next round, so half-finished replies don't become revisions.
+- **No per-message times in LM Studio:** search's "skip the question being asked" check uses the time ChatRecall
+  first saw a message instead, but only for the last two messages of a chat, so a freshly imported history is
+  still searchable. Results without a message time show the chat's date.
+- **Both apps everywhere:** `sync` (and `--app`), the server's automatic saving and `where` cover every installed
+  app; an app that isn't installed is reported, not an error. One server (in either app) saves both apps' chats.
+- **Where your data is** (`where.py`): `chatrecall where`, `chatrecall open` and the read-only `recall_info` tool
+  share one description of paths, sizes and counts. `recall_info` doesn't make a chat a lookup chat.
+- **How `recall_search` orders results** (tuned on the Phase 4 acceptance runs):
+  1. Messages containing **all** the words, each chat's best match first (repeated failed questions in one chat
+     can't fill every place)
+  2. If there are fewer than asked for: more messages from **those same chats** containing some of the words
+     (the name "Biscuit" was in the user's message, which lacked the word "breed")
+  3. Then other chats' messages containing some of the words, in relevance order
+  - **Lookup chats** (where ChatRecall's tools were used) repeat other chats word for word and have tempting titles.
+    When any original chat matches, lookups are only **named in one line**, not listed; they're listed (labeled)
+    only when nothing else matches. If only lookups contain all the words, originals with some of them come first
+  - The candidate pool is at least 40 messages, so grouping and dropping lookups still leaves enough

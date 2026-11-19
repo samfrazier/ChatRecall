@@ -340,6 +340,85 @@ BIKE_TURNS = [
 ]
 lms_conv(1767571200000, 1767571200000, "Bike tyre pressure", BIKE_TURNS)
 
+# Confirmed 2026-11-19 (LM Studio with ChatRecall's MCP server): a reply that calls a tool. The call and
+# its result are items inside contentBlock steps; toolStatus / requestConfirmToolCall steps sit between.
+# The result's content is the tool's whole output: it must never be imported as chat text.
+TOOL_ANSWER = lms_assistant(
+    "s8", "Your packing chat says: bring 3L of water.", thinking="Search their history."
+)
+TOOL_ANSWER["steps"][1:1] = [
+    {
+        "type": "contentBlock",
+        "stepIdentifier": "s8c",
+        "content": [
+            {
+                "type": "toolCallRequest",
+                "callId": 1,
+                "toolCallRequestId": "123456789",
+                "name": "recall_search",
+                "parameters": {"query": "packing"},
+                "pluginIdentifier": "mcp/chatrecall",
+            }
+        ],
+        "defaultShouldIncludeInContext": True,
+        "shouldIncludeInContext": True,
+    },
+    {
+        "type": "requestConfirmToolCall",
+        "stepIdentifier": "s8q",
+        "requestId": "req-1",
+        "request": {
+            "type": "confirmToolCall",
+            "callId": 1,
+            "pluginIdentifier": "mcp/chatrecall",
+            "name": "recall_search",
+            "parameters": {"query": "packing"},
+        },
+        "editingParams": "",
+        "editingDenyReason": "",
+        "showDenyReasonInput": False,
+        "showEditParamsInput": False,
+        "response": {
+            "type": "confirmToolCall",
+            "result": {"type": "allow", "toolArgsOverride": {"query": "packing"}},
+        },
+    },
+    {
+        "type": "toolStatus",
+        "stepIdentifier": "s8s",
+        "callId": 1,
+        "statusState": {
+            "status": {"type": "toolCallSucceeded", "timeMs": 12},
+            "customStatus": "",
+            "customWarnings": [],
+        },
+    },
+    {
+        "type": "contentBlock",
+        "stepIdentifier": "s8r",
+        "content": [
+            {
+                "type": "toolCallResult",
+                "callId": 1,
+                "toolCallRequestId": "123456789",
+                "name": "recall_search",
+                "content": "Found 1 matching message: TOOL-RESULT-TEXT-NOT-FOR-IMPORT",
+            }
+        ],
+        "defaultShouldIncludeInContext": True,
+        "shouldIncludeInContext": True,
+    },
+]
+lms_conv(
+    1767744000000,
+    1767744000000,
+    "Packing recall",
+    [
+        {"versions": [lms_user("What did I pack for my hike?")], "currentlySelected": 0},
+        {"versions": [TOOL_ANSWER], "currentlySelected": 0},
+    ],
+)
+
 # Before/after pair for revision tests: the same chat as ChatRecall might have seen it earlier,
 # before the user edited message [2] (which also replaced reply [3]). Not a file LM Studio would hold
 # at the same time; tests swap it in to simulate an overwrite.

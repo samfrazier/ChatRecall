@@ -1,6 +1,6 @@
 # ChatRecall Roadmap
 
-Status: agreed 2026-11-17. Phases 0–2 done; Phase 3 (MCP server) in progress. Design background is in [docs/design.md](docs/design.md).
+Status: agreed 2026-11-17. Phases 0–4 done; Phase 5 (memory packages) next. Design background is in [docs/design.md](docs/design.md).
 
 ## Decisions
 
@@ -87,7 +87,7 @@ Agreed 2026-11-18:
 
 **Done when:** the primary acceptance test passes in Jan: chat normally → chats archived automatically → ask Jan to recall something → correct result.
 
-**Status (2026-11-19): built, acceptance test pending.** Step A spike passed in Jan 0.8.7 with Jan-v3.5-4B: the
+**Status (2026-11-19): done.** Acceptance test passed in Jan; merged (PR #3). Step A spike passed in Jan 0.8.7 with Jan-v3.5-4B: the
 explicit and semi-natural prompts all called `recall_search` with sensible keywords and used the results. The
 misses ("continue where we left off" didn't search; an unasked `app` filter returned nothing; "Jan" read as January;
 `[brackets]` quoted) shaped Step B's tool wording. Step B adds `recall_list`, `recall_conversation`, automatic
@@ -97,18 +97,44 @@ saving while Jan is open, `chatrecall delete`, `--mirror-deletions` and [setup d
 - Version-aware parser (LM Studio warns that its format may change) that detects the format version and handles unknown formats gracefully
 - Detect a custom data directory, with a manual-path fallback
 
+Agreed 2026-11-19:
+- Step A first: add ChatRecall in LM Studio and run a few recall prompts, then read only the structure of the new chat files (step types and field names, no text) to learn how LM Studio stores tool calls, whether it asks for approval and whether it limits tool output
+- Match messages by position; changed text at a position becomes a revision, dropped messages are superseded (the storage core already does both). Only the selected version is imported; other versions are kept as metadata. `edited: true` is metadata only
+- Thinking stored separately, debug blocks skipped, tool calls keep the tool name only (as for Jan)
+- No per-message timestamps in LM Studio: messages get the time ChatRecall first saw them, and search's "skip the question being asked" check falls back to that time
+- One shared sync loop in `importers/base.py` (list, fingerprint, read, save, deletions, run record); Jan and LM Studio only describe how to find and read their chats
+- `chatrecall sync` and the server's automatic saving cover both apps; `--app` picks one; `--lmstudio-dir` override
+- Unknown formats never crash and never save half a chat: the file is skipped with a reason and retried
+- **Know where your data is** (agreed 2026-11-19; part one of three, see Phases 5 and 6):
+  - `chatrecall where`: every path ChatRecall uses (archive, logs, settings once they exist), with sizes, chat counts per app and the last save
+  - `chatrecall open`: opens the data folder in Finder / Explorer / the file manager
+  - `recall_info`, a read-only MCP tool: answers "where are my chats saved?" with the folder, size, chats per app, last save and what the usage log holds. It can be switched off with `--tools`, like the others. Tools stay read-only: the model can tell you the path but never opens or changes anything
+
+**Status (2026-11-19): acceptance test passed.** Jan recalled details from an LM Studio chat (a breed and a name), and LM Studio recalled the original Jan trip-planning chat. The runs led to search fixes: recent LM Studio chats no longer hidden, partial matches fill spare places, each chat's best match first, lookup chats named in one line when originals exist, and wording that covers "what was I thinking about…" and opening chats without asking. Small models still sometimes offer to search or open a chat instead of doing it; [docs/setup.md](docs/setup.md) suggests an instruction line. Step A passed: Gemma 4 E4B in LM Studio recalled Jan
+chats on all 3 prompts (LM Studio asks before each call). The importer, shared sync loop, both apps in
+`sync`/server/`where`, and `where` / `open` / `recall_info` are built; the real-data check passes on all 6 LM Studio
+chats (exact counts, tool names only, no tool output imported, files untouched).
+
 **Done when:** the same acceptance test passes in LM Studio, and search inside Jan finds LM Studio chats (and the other way round).
 
 ### Phase 5 — Memory packages
 - `recall_context`: assembles relevant excerpts within a user-set token budget
 - Saved, reusable packages (e.g. `python-project.md`) and `recall_save` (requires approval)
 - Copy/export fallback for models that can't call tools
+- **Your data as files** (part two of three, opt-in):
+  - Readable copies: a setting that keeps a Markdown copy of every chat in `<data folder>/chats/`, updated automatically, so your history is also plain files any editor opens. Deleting a chat removes its copy too
+  - In-chat export ("give me the file for the trip chat"): writes only into `<data folder>/exports/` and is off unless enabled, since it's the first tool with a side effect
 
 **Done when:** a package for a multi-chat project fits its budget, and pasting it into a fresh chat lets the model continue the work.
 
 ### Phase 6 — Optional always-on service
 - `chatrecall service install / uninstall / status` using each OS's native mechanism (launchd, Windows startup task, systemd user service)
 - Low idle resource use; only changed files get processed
+- **Choose where your data lives** (part three of three; needs the settings file this phase introduces):
+  - `chatrecall setup` asks where to keep your chats on first run (default offered); `chatrecall config data-folder PATH` changes it later
+  - One small settings file in a fixed per-OS place records the choice; every command, MCP server and the service read it, so app configs never need `--db`
+  - `chatrecall move PATH` copies the archive safely, verifies the copy, switches over, and only then offers to remove the old one. It asks you to close the chat apps first, so nothing writes mid-move
+  - Guard rails: warn about folders synced by iCloud, Dropbox, OneDrive or Google Drive (sync can corrupt a live SQLite database, and would upload your chats); refuse network drives (no WAL support)
 
 **Done when:** chats are archived with Jan closed and MCP off, on all 3 OSes.
 

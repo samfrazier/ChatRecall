@@ -1,6 +1,7 @@
 # Setting up ChatRecall in your chat app
 
-ChatRecall runs as an **MCP server** that your chat app starts. Once it's added:
+ChatRecall runs as an **MCP server** that your chat app starts. It works with **Jan** and **LM Studio**,
+and you can add it to both: each finds chats from either app. Once it's added:
 
 - your chats are **saved automatically** while the app is open (checked every 5 seconds), and
 - your model can **look things up in your past chats** when you ask about them.
@@ -14,7 +15,7 @@ Until ChatRecall is on PyPI (v0.1), install it from the repository:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e .
-.venv/bin/chatrecall sync      # save your existing Jan chats now
+.venv/bin/chatrecall sync      # save your existing Jan and LM Studio chats now
 .venv/bin/chatrecall status    # check: shows how many chats were saved
 ```
 
@@ -42,6 +43,22 @@ ChatRecall installed (your chat app doesn't know about your virtual environment)
 Jan asks for approval the first time a tool runs. ChatRecall's tools only read your archive, so
 **Always allow ChatRecall** is safe if you don't want to approve each search.
 
+## 3b. Add it in LM Studio
+
+1. Open the **Program** tab (right sidebar) → **Install** → **Edit mcp.json**.
+2. Add the `chatrecall` entry that `chatrecall mcp-config lmstudio` printed inside `"mcpServers"`
+   (if the file has no other servers, you can replace its contents with the whole printed JSON). Save:
+   LM Studio reloads its MCP servers.
+3. Switch on **mcp/chatrecall** in the integrations list. Its tools are set to **Ask** by default, so
+   LM Studio asks before each call (Proceed / Deny); tick "Always allow" if you don't want to approve
+   each search. All of ChatRecall's tools only read.
+4. Use a model that supports tool use, and start a new chat with **chatrecall** shown in the message box.
+
+**LM Studio overwrites messages when you edit or regenerate them**, and keeps no old copy. ChatRecall
+keeps the earlier text only if it saved it before the overwrite, which it does every 5 seconds while
+Jan or LM Studio has the server running. With only an occasional `chatrecall sync`, earlier versions
+in between are lost.
+
 ## 4. Try it
 
 In a new chat, ask about something from an older chat:
@@ -52,6 +69,19 @@ In a new chat, ask about something from an older chat:
 
 The model should call `recall_search` (you'll see the call in the chat), then answer from what it found.
 
+### Tip: help small models remember to look
+
+Small local models (around 4B) reliably search when you mention your history ("search my chats for…",
+"in an earlier chat…"), but may not when you ask naturally ("what dog breed was I thinking about
+getting?"); some offer to search instead of searching. A line in the app's instructions fixes most of
+that:
+
+- **Jan:** Settings → Assistants → edit your assistant → Instructions
+- **LM Studio:** the chat's System Prompt
+
+> When I ask about my own plans, choices, ideas or anything I may have said before, search my saved
+> chats with recall_search before answering, instead of saying you don't know or offering to search.
+
 ## The tools
 
 | Tool | What the model can do with it |
@@ -59,8 +89,9 @@ The model should call `recall_search` (you'll see the call in the chat), then an
 | `recall_search` | Keyword search across all saved chats; returns chat ID, title, app, date and an excerpt |
 | `recall_list` | List saved chats, most recent first, optionally by title words |
 | `recall_conversation` | Read one saved chat in full, in parts if it's long |
+| `recall_info` | Say where your chats are saved, how much is saved per app, and when something was last saved |
 
-All three only read. To offer fewer tools, add `--tools` to the arguments, for example the two
+All four only read. To offer fewer tools, add `--tools` to the arguments, for example the two
 arguments `--tools` and `recall_search,recall_conversation`.
 
 ## Options
@@ -71,12 +102,20 @@ Add these to the arguments after `mcp`, one per box:
 |---|---|
 | `--no-sync` | Don't save chats automatically; only answer the model's questions |
 | `--interval 10` | Check for new chats every 10 seconds instead of 5 |
-| `--mirror-deletions` | When you delete a chat in Jan, delete it from the archive too (default: keep it, marked as deleted in Jan) |
+| `--mirror-deletions` | When you delete a chat in Jan or LM Studio, delete it from the archive too (default: keep it, marked as deleted in its app) |
 | `--jan-dir PATH` | Jan's data folder, if it isn't found automatically |
+| `--lmstudio-dir PATH` | LM Studio's home or conversations folder, if it isn't found automatically |
 | `--tools NAMES` | Comma-separated tools to offer (default: all) |
 | `--no-usage-log` | Don't keep the usage log (see below) |
 
 `--db PATH` (a different archive) goes **before** `mcp`, e.g. `-m`, `chatrecall`, `--db`, `/path/to.db`, `mcp`.
+
+## Where your data is
+
+- `chatrecall where` shows every path ChatRecall uses (the archive, the usage log, and where it reads
+  each app's chats from), with sizes, chats per app and the last save.
+- `chatrecall open` opens the data folder in Finder, Explorer or your file manager.
+- In a chat, ask "where are my chats saved?": the model can answer with `recall_info`.
 
 ## Privacy
 
@@ -84,6 +123,8 @@ Add these to the arguments after `mcp`, one per box:
 - The **usage log** (`logs/mcp-usage.jsonl` next to the archive) records only which tools and protocol
   requests ran, when, how long they took, how many results came back and the length of the search text.
   It never records what was searched for or found. Turn it off with `--no-usage-log`.
+- When a model uses a tool in Jan or LM Studio, ChatRecall saves only the tool's **name** with the
+  message, never the tool's input or output (for ChatRecall's own tools, that output is your history).
 - `chatrecall delete ID` permanently deletes one chat from the archive. Deleted text is overwritten in
   the database files, not just hidden. If the chat still exists in Jan, the next save brings it back:
   delete it in Jan too, or use `--mirror-deletions`.

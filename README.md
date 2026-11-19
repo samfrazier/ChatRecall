@@ -10,8 +10,9 @@ a local MCP server, even if the chat happened in the other app or with a differe
 > ChatRecall saves your conversations automatically, but your memories belong to you.
 > You decide what to retrieve, what to share, and when to use it.
 
-> **Status: early development.** Jan chats are saved automatically while Jan is open, and your model can
-> recall them in Jan through the MCP server. LM Studio support is next. See the [roadmap](ROADMAP.md).
+> **Status: early development.** Jan and LM Studio chats are saved automatically while either app has
+> ChatRecall running, and your model can recall chats from both apps in either one. Memory packages are
+> next. See the [roadmap](ROADMAP.md).
 
 ## Principles
 
@@ -33,19 +34,21 @@ Semantic (meaning-based) search and summaries are planned for v0.2.
 ## Try it (development version)
 
 ```bash
-chatrecall sync                    # archive new or changed Jan chats (read-only toward Jan)
+chatrecall sync                    # archive new or changed Jan and LM Studio chats (read-only toward both)
 chatrecall list                    # one line per chat, with short IDs
 chatrecall search sourdough        # keyword search; "quotes" for exact phrases
 chatrecall show 3                  # read a chat (or use the start of Jan's chat ID)
 chatrecall export 3 -f md          # Markdown, JSON (-f json) or JSONL (-f jsonl); -o FILE or FOLDER
 chatrecall status                  # where the archive is and what's in it
 chatrecall delete 3                # permanently delete one chat from the archive
+chatrecall where                   # where your data is saved and where chats are read from
+chatrecall open                    # open the data folder
 chatrecall mcp-config jan          # settings to add ChatRecall in Jan (see docs/setup.md)
 ```
 
-To use it inside Jan, follow [docs/setup.md](docs/setup.md). While Jan is open, ChatRecall saves new and
-changed chats automatically. Without it, run `chatrecall sync` whenever you like; it only reads chats that
-changed. Chats you delete in Jan stay in the archive, marked as deleted in Jan, unless you turn on
+To use it inside Jan or LM Studio, follow [docs/setup.md](docs/setup.md). While either app is open,
+ChatRecall saves new and changed chats from both automatically. Without it, run `chatrecall sync` whenever you like; it only reads chats that
+changed. Chats you delete in an app stay in the archive, marked as deleted in that app, unless you turn on
 `--mirror-deletions`.
 
 ## Development
@@ -54,12 +57,13 @@ changed. Chats you delete in Jan stay in the archive, marked as deleted in Jan, 
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/pytest
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
-.venv/bin/python scripts/check_real_jan.py   # optional: check against your real Jan chats (counts only)
+.venv/bin/python scripts/check_real_jan.py        # optional: check against your real Jan chats (counts only)
+.venv/bin/python scripts/check_real_lmstudio.py   # optional: the same for LM Studio
 ```
 
 ## Docs
 
-- [Setup](docs/setup.md): adding ChatRecall to Jan, the tools, options and privacy
+- [Setup](docs/setup.md): adding ChatRecall to Jan and LM Studio, the tools, options and privacy
 - [Roadmap](ROADMAP.md): phases, decisions and exit criteria
 - [Design notes](docs/design.md): goals and architecture
 - [Chat storage formats](docs/formats.md): how Jan and LM Studio store chats, and what that means for importing

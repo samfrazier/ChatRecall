@@ -15,7 +15,7 @@ from typing import Any
 
 from chatrecall import __version__
 from chatrecall.core import Archive, open_database
-from chatrecall.importers import jan
+from chatrecall.importers import apps
 from chatrecall.mcp import tools
 from chatrecall.mcp.protocol import Server, ToolError
 
@@ -27,8 +27,9 @@ DEFAULT_INTERVAL = 5.0  # seconds between checks for new or changed chats
 def instructions(enabled: Sequence[str]) -> str:
     text = (
         "ChatRecall gives you the user's saved chat history from their local chat apps (the Jan app and "
-        "LM Studio). When the user refers to anything from an earlier conversation, or asks to continue "
-        "past work, look it up instead of guessing or asking them to repeat it"
+        "LM Studio). When the user refers to anything from an earlier conversation, asks about their own "
+        "plans or choices as if you should know them, or asks to continue past work, look it up instead "
+        "of guessing, saying you can't know, or asking them to repeat it"
     )
     if "recall_search" in enabled:
         text += ": start with recall_search"
@@ -64,6 +65,8 @@ def build_server(
     usage_log: UsageLog | None = None,
     clock: Callable[[], float] = time.time,
     now_ms: Callable[[], int] | None = None,
+    db_path: Path | None = None,
+    app_overrides: dict[str, Any] | None = None,
 ) -> Server:
     usage_log = usage_log or UsageLog(None)
 
@@ -93,7 +96,12 @@ def build_server(
 
         return handler
 
-    ctx_args: dict[str, Any] = {"conn_factory": conn_factory, "enabled": tuple(enabled)}
+    ctx_args: dict[str, Any] = {
+        "conn_factory": conn_factory,
+        "enabled": tuple(enabled),
+        "db_path": db_path,
+        "app_overrides": app_overrides or {},
+    }
     if now_ms is not None:
         ctx_args["now_ms"] = now_ms
     selected = tools.build_tools(tools.Context(**ctx_args), wrap)
@@ -128,12 +136,13 @@ class Saver(threading.Thread):
         db_path: str | Path,
         jan_dir: str | Path | None = None,
         *,
+        lmstudio_dir: str | Path | None = None,
         interval: float = DEFAULT_INTERVAL,
         mirror_deletions: bool = False,
     ) -> None:
         super().__init__(name="chatrecall-saver", daemon=True)
         self.db_path = db_path
-        self.jan_dir = jan_dir
+        self.overrides = {"jan": jan_dir, "lmstudio": lmstudio_dir}
         self.interval = interval
         self.mirror_deletions = mirror_deletions
         self.stop_event = threading.Event()
@@ -147,34 +156,37 @@ class Saver(threading.Thread):
             return
         try:
             archive = Archive(conn)
-            warned = False
+            missing: set[str] = set()  # apps already reported as not found
             while not self.stop_event.is_set():
-                location = jan.find_data_dir(self.jan_dir)
-                if location is None:
-                    if not warned:
-                        log.warning("Jan's data folder wasn't found; will keep looking")
-                        warned = True
-                else:
-                    warned = False
-                    self._sync(archive, location.data_dir)
+                for found in apps.locate(self.overrides):
+                    label = found.app.label
+                    if found.data_dir is None:
+                        if found.app.name not in missing:
+                            log.info("%s's chats weren't found; will keep looking", label)
+                            missing.add(found.app.name)
+                        continue
+                    missing.discard(found.app.name)
+                    self._sync(archive, found.app, found.data_dir)
                 self.rounds += 1
                 self.stop_event.wait(self.interval)
         finally:
             conn.close()
 
-    def _sync(self, archive: Archive, data_dir: Path) -> None:
+    def _sync(self, archive: Archive, app: apps.App, data_dir: Path) -> None:
         try:
-            report = jan.sync(archive, data_dir, mirror_deletions=self.mirror_deletions, record="changes")
+            report = app.sync(archive, data_dir, mirror_deletions=self.mirror_deletions, record="changes")
         except Exception:  # never let one bad round stop saving
-            log.exception("saving Jan chats failed; will retry")
+            log.exception("saving %s chats failed; will retry", app.label)
             return
         s = report.summary()
         if s["new"] or s["changed"] or s["deleted"]:
             log.info(
-                "saved Jan chats: %d new, %d changed, %d deleted in Jan (%d messages added)",
+                "saved %s chats: %d new, %d changed, %d deleted in %s (%d messages added)",
+                app.label,
                 s["new"],
                 s["changed"],
                 s["deleted"],
+                app.label,
                 s["messages_added"],
             )
 
@@ -190,14 +202,27 @@ def run(
     usage_log_path: Path | None = None,
     sync: bool = True,
     jan_dir: str | Path | None = None,
+    lmstudio_dir: str | Path | None = None,
     interval: float = DEFAULT_INTERVAL,
     mirror_deletions: bool = False,
 ) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="chatrecall: %(message)s")
     conn = open_database(db_path)  # also creates the database before the saver opens it
-    saver = Saver(db_path, jan_dir, interval=interval, mirror_deletions=mirror_deletions) if sync else None
+    saver = (
+        Saver(
+            db_path, jan_dir, lmstudio_dir=lmstudio_dir, interval=interval, mirror_deletions=mirror_deletions
+        )
+        if sync
+        else None
+    )
     try:
-        server = build_server(lambda: conn, enabled=enabled, usage_log=UsageLog(usage_log_path))
+        server = build_server(
+            lambda: conn,
+            enabled=enabled,
+            usage_log=UsageLog(usage_log_path),
+            db_path=Path(db_path),
+            app_overrides={"jan": jan_dir, "lmstudio": lmstudio_dir},
+        )
         if saver is not None:
             saver.start()
         log.info(

@@ -53,7 +53,12 @@ def test_official_client(db, mode):
     assert version == ("2025-11-25" if mode == "legacy" else "2026-07-28")
     if info is not None:
         assert info.name == "chatrecall"
-    assert [t.name for t in tools.tools] == ["recall_search", "recall_list", "recall_conversation"]
+    assert [t.name for t in tools.tools] == [
+        "recall_search",
+        "recall_list",
+        "recall_conversation",
+        "recall_info",
+    ]
     assert tools.tools[0].input_schema["required"] == ["query"]
     assert not hit.is_error and "Garden script" in hit.content[0].text
     assert not miss.is_error and miss.content[0].text.startswith("No saved messages")
