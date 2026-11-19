@@ -1,6 +1,6 @@
 # ChatRecall Roadmap
 
-Status: agreed 2026-11-17. Phases 0–4 done; Phase 5 (memory packages) next. Design background is in [docs/design.md](docs/design.md).
+Status: agreed 2026-11-17, reviewed 2026-11-19. Phases 0–4 done; Phase 5 (memory packages) next. Design background is in [docs/design.md](docs/design.md).
 
 ## Decisions
 
@@ -12,6 +12,9 @@ Status: agreed 2026-11-17. Phases 0–4 done; Phase 5 (memory packages) next. De
 | Supported apps | Jan and LM Studio in v0.1; Ollama clients later |
 | Name | **ChatRecall** (package and command `chatrecall`). Renamed from LocalRecall to avoid confusion with [mudler/LocalRecall](https://github.com/mudler/LocalRecall); PyPI name free as of 2026-11-17, publish before or at v0.1 to keep it |
 | GitHub repo | **Private until v0.1**, under the owner's personal account (the `ChatRecall` organization name is taken; `chat-recall` is free if one is ever needed). Created with docs only before Phase 1 |
+| Tools and side effects | **Tools only read, unless you turn one on.** Every MCP tool only reads the archive. A tool that changes anything (saving a memory package, writing an export file) is off until the user enables it, so a model can never change anything they haven't allowed (agreed 2026-11-19) |
+| Your data in the code | **Never.** Tests, fixtures and docs use made-up examples, never the owner's chats or what they typed in test chats. Before every commit, the new content is scanned against the real archive (chat titles and message passages, compared without printing them) plus paths, names and emails (agreed 2026-11-19) |
+| Version numbers | **Semantic Versioning, starting at 0.1.** 0.x means "still taking shape": commands, tool names and the settings format may still change. **1.0** comes once they've held steady in real use (likely after v0.2); from then on nothing users rely on breaks without a 2.0. The archive database always upgrades in place, at any version (agreed 2026-11-19) |
 | Model source for semantic search / summaries | **Hybrid**: a small bundled CPU embedding model for semantic search (optional add-on install), and the user's own Jan/LM Studio local server for summaries |
 
 ## v0.1 — Core loop
@@ -32,8 +35,8 @@ Remaining:
 - [x] LM Studio edits and regenerations: overwritten in place (edited messages get `edited: true`, old text isn't kept); revision-tracking fixtures added
 - [x] Jan live write behaviour: only finished messages are written, file is sometimes rewritten, IDs are stable, links can cross chats
 - [x] Jan edits: added as a new message at the end of the chat; the original stays, and Jan displays everything in file order. Tree links are written but not used for display. Fixture added
-- [ ] Confirm Windows/Linux paths (Linux docs disagree); rely on CI fixtures until someone with a real install checks
-- [ ] Whether local models call tools reliably: moved to Phase 3, where there's a server to test with
+- [ ] Confirm Windows/Linux paths (Linux docs disagree): CI covers them with fixtures; a real-install check moved to Phase 7
+- [x] Whether local models call tools reliably: tested in Phase 3 (Jan) and Phase 4 (LM Studio): yes when the question mentions past chats; less reliably for natural questions
 
 ### Phase 1 — Storage core
 - SQLite schema: `conversations`, `messages`, `memory_items`, FTS5 index, schema-version table
@@ -77,7 +80,7 @@ add 0; Jan's files are byte-for-byte unchanged.
 - `chatrecall delete ID` (user-run, permanent) and an opt-in setting to mirror deletions from the chat apps (moved from Phase 2)
 
 Agreed 2026-11-18:
-- Our own small stdio MCP code (JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`, `ping`), zero runtime dependencies. The official `mcp` SDK (28 packages) is a test-only dependency, used in CI to check our server against the real client
+- Our own small stdio MCP code (JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`, `ping`), zero runtime dependencies. Built *dual-era*: the `initialize` handshake (2025-11-25 and earlier, which Jan and LM Studio use) and the 2026-07-28 per-request style, which arrived during this phase. The official `mcp` SDK (28 packages) is a test-only dependency, used in CI to check our server against the real client
 - Step A first, a tool-calling spike: the real protocol module with `recall_search` only, plus `chatrecall mcp-config jan` to print a paste-ready entry. The owner adds it in Jan's UI (ChatRecall never edits Jan's config) and tries ~10 prompts, explicit to natural. The server logs only tool name, time, result count and query length, never query text or results. Then decide: reliable → step B; shaky → better descriptions, fewer tools, recommended models, or memory packages earlier
 - Tool output is plain readable text (not JSON), capped well below Jan's 40,000-character limit (default ~20,000) with "ask for the next part"
 - stdout carries protocol messages only; all logging goes to stderr (a test enforces it)
@@ -101,7 +104,7 @@ Agreed 2026-11-19:
 - Step A first: add ChatRecall in LM Studio and run a few recall prompts, then read only the structure of the new chat files (step types and field names, no text) to learn how LM Studio stores tool calls, whether it asks for approval and whether it limits tool output
 - Match messages by position; changed text at a position becomes a revision, dropped messages are superseded (the storage core already does both). Only the selected version is imported; other versions are kept as metadata. `edited: true` is metadata only
 - Thinking stored separately, debug blocks skipped, tool calls keep the tool name only (as for Jan)
-- No per-message timestamps in LM Studio: messages get the time ChatRecall first saw them, and search's "skip the question being asked" check falls back to that time
+- No per-message timestamps in LM Studio: messages get the time ChatRecall first saw them. Search's "skip the question being asked" check then skips only an unanswered user question first seen in the last 2 minutes (changed during the acceptance test: the first version hid every recent chat)
 - One shared sync loop in `importers/base.py` (list, fingerprint, read, save, deletions, run record); Jan and LM Studio only describe how to find and read their chats
 - `chatrecall sync` and the server's automatic saving cover both apps; `--app` picks one; `--lmstudio-dir` override
 - Unknown formats never crash and never save half a chat: the file is skipped with a reason and retried
@@ -110,20 +113,36 @@ Agreed 2026-11-19:
   - `chatrecall open`: opens the data folder in Finder / Explorer / the file manager
   - `recall_info`, a read-only MCP tool: answers "where are my chats saved?" with the folder, size, chats per app, last save and what the usage log holds. It can be switched off with `--tools`, like the others. Tools stay read-only: the model can tell you the path but never opens or changes anything
 
-**Status (2026-11-19): acceptance test passed.** Jan recalled details from an LM Studio chat (a breed and a name), and LM Studio recalled the original Jan trip-planning chat. The runs led to search fixes: recent LM Studio chats no longer hidden, partial matches fill spare places, each chat's best match first, lookup chats named in one line when originals exist, and wording that covers "what was I thinking about…" and opening chats without asking. Small models still sometimes offer to search or open a chat instead of doing it; [docs/setup.md](docs/setup.md) suggests an instruction line. Step A passed: Gemma 4 E4B in LM Studio recalled Jan
-chats on all 3 prompts (LM Studio asks before each call). The importer, shared sync loop, both apps in
-`sync`/server/`where`, and `where` / `open` / `recall_info` are built; the real-data check passes on all 6 LM Studio
-chats (exact counts, tool names only, no tool output imported, files untouched).
+**Status (2026-11-19): done.** CI green on Linux, Windows and macOS; merged (PR #4). Step A: Gemma 4 E4B in LM Studio
+recalled Jan chats on all 3 prompts (LM Studio asks before each call). The acceptance test passed on the 4th run: Jan
+recalled details from an LM Studio chat, and LM Studio recalled the original Jan trip-planning chat. The runs changed
+how search orders results (see docs/design.md): each chat's best match first, partial matches fill spare places,
+lookup chats are named in one line when originals exist, and the wording covers "what was I thinking about…" and
+opening chats without asking. Real-data check (`scripts/check_real_lmstudio.py`): all 6 LM Studio chats exact,
+tool names only, no tool output imported, files untouched. 179 tests.
 
 **Done when:** the same acceptance test passes in LM Studio, and search inside Jan finds LM Studio chats (and the other way round).
 
 ### Phase 5 — Memory packages
 - `recall_context`: assembles relevant excerpts within a user-set token budget
+  - Packages use **original chats only** and follow search's ordering (each chat's best part first). Lookup chats (where
+    ChatRecall's tools were used) are retellings by a model and may contain mistakes, and failed attempts add nothing:
+    left in, they'd use up the budget before the original chat got in. Incognito chats are left out too
 - Saved, reusable packages (e.g. `python-project.md`) and `recall_save` (requires approval)
 - Copy/export fallback for models that can't call tools
 - **Your data as files** (part two of three, opt-in):
   - Readable copies: a setting that keeps a Markdown copy of every chat in `<data folder>/chats/`, updated automatically, so your history is also plain files any editor opens. Deleting a chat removes its copy too
   - In-chat export ("give me the file for the trip chat"): writes only into `<data folder>/exports/` and is off unless enabled, since it's the first tool with a side effect
+- **Local incognito mode** (agreed 2026-11-19): rename a chat in Jan or LM Studio so its title starts with `🕶` or contains
+  `[incognito]`, and ChatRecall keeps saving it but leaves it out of every recall tool (search, list, read, packages).
+  Rename it back and it's findable again. Uses the apps' own rename, so it works from their screens with nothing to install.
+  - Wording for the docs and the tool descriptions: *"Incognito chats are still saved in your archive, so you keep the
+    record, but your model can't find, list or read them through ChatRecall. Switch it off and they're findable again."*
+  - Be explicit that this differs from a browser's incognito mode, where nothing is saved
+  - `chatrecall list` / `show` / `where` still show incognito chats (marked as such): they hide from the model, not from you
+- **Usage log off by default** (agreed 2026-11-19, option D): `--usage-log` turns it on for troubleshooting; it records tool
+  calls and connects only (no tool-list requests, which were ~90% of the lines), and keeps at most the latest ~1 MB. Even
+  without content, its timestamps show when someone uses their chats, so no record is kept unless asked for
 
 **Done when:** a package for a multi-chat project fits its budget, and pasting it into a fresh chat lets the model continue the work.
 
@@ -136,10 +155,17 @@ chats (exact counts, tool names only, no tool output imported, files untouched).
   - `chatrecall move PATH` copies the archive safely, verifies the copy, switches over, and only then offers to remove the old one. It asks you to close the chat apps first, so nothing writes mid-move
   - Guard rails: warn about folders synced by iCloud, Dropbox, OneDrive or Google Drive (sync can corrupt a live SQLite database, and would upload your chats); refuse network drives (no WAL support)
 
-**Done when:** chats are archived with Jan closed and MCP off, on all 3 OSes.
+**Done when:** chats from both apps are archived with Jan and LM Studio closed and MCP off, on all 3 OSes.
 
 ### Phase 7 — Release v0.1.0
 - Full test with the internet off and no plugins installed, on each OS
+- Confirm Jan's and LM Studio's data folders on real Windows and Linux installs (so far only CI fixtures; moved from Phase 0)
+- Check `chatrecall mcp-config` prints the right command for a `pipx` / `uv tool` install (today it prints the Python running it)
+- Re-check the `chatrecall` name is still free on PyPI right before publishing
+- **Model guidance in the README:** name the models tested so far (Jan-v3.5-4B in Jan, Gemma 4 E4B in LM Studio), and put the
+  "help small models remember to look" instruction tip up front, not only in docs/setup.md. Note that it made the difference
+  for Jan's model: Jan-v3.5-4B only searched on natural questions ("what dog breed was I thinking about getting?") after
+  the instruction was added to its assistant
 - README (privacy promises: local-only, no telemetry, user-controlled deletion), CONTRIBUTING, SECURITY, MIT license
 - Install via `pipx` / `uv tool`; publish to GitHub and PyPI
 
@@ -157,4 +183,6 @@ chats (exact counts, tool names only, no tool output imported, files untouched).
 ## Later
 - Ollama clients (starting with ones that save their own chat history)
 - Optional encryption at rest
-- Optional GUI
+- Optional GUI (a small local window or page). Ideas saved for it:
+  - An on/off **incognito toggle** per chat (the same setting as the title marker), plus a `chatrecall incognito ID` command
+  - The "know where your data is" view: paths, sizes, chats per app, open-folder button
