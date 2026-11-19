@@ -1,6 +1,6 @@
 # ChatRecall Roadmap
 
-Status: agreed 2026-11-17. Phases 0–2 done; Phase 3 (MCP server) next. Design background is in [docs/design.md](docs/design.md).
+Status: agreed 2026-11-17. Phases 0–2 done; Phase 3 (MCP server) in progress. Design background is in [docs/design.md](docs/design.md).
 
 ## Decisions
 
@@ -64,7 +64,7 @@ Agreed 2026-11-17:
 
 **Done when:** your 6 real Jan threads import correctly, a second sync adds nothing, and the fixture tests pass on all 3 OSes in CI.
 
-**Status (2026-11-17): done locally** (CI pending on the Phase 2 PR). `src/chatrecall/importers/jan.py`, `cli.py`,
+**Status (2026-11-17): done.** CI green on Linux, Windows and macOS; merged (PR #2). `src/chatrecall/importers/jan.py`, `cli.py`,
 `export.py`, schema v2 (`sync_state`, `sync_runs`). 99 tests pass. Real-data check (`scripts/check_real_jan.py`,
 counts only): all 8 current Jan threads (54 messages) import with exact counts; a second sync and a full re-read
 add 0; Jan's files are byte-for-byte unchanged.
@@ -76,7 +76,22 @@ add 0; Jan's files are byte-for-byte unchanged.
 - Users choose which tools are enabled (e.g. a setting or `--tools recall_search,recall_list`), so `recall_save` can be switched off entirely *(idea from mudler/LocalRecall)*
 - `chatrecall delete ID` (user-run, permanent) and an opt-in setting to mirror deletions from the chat apps (moved from Phase 2)
 
+Agreed 2026-11-18:
+- Our own small stdio MCP code (JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`, `ping`), zero runtime dependencies. The official `mcp` SDK (28 packages) is a test-only dependency, used in CI to check our server against the real client
+- Step A first, a tool-calling spike: the real protocol module with `recall_search` only, plus `chatrecall mcp-config jan` to print a paste-ready entry. The owner adds it in Jan's UI (ChatRecall never edits Jan's config) and tries ~10 prompts, explicit to natural. The server logs only tool name, time, result count and query length, never query text or results. Then decide: reliable → step B; shaky → better descriptions, fewer tools, recommended models, or memory packages earlier
+- Tool output is plain readable text (not JSON), capped well below Jan's 40,000-character limit (default ~20,000) with "ask for the next part"
+- stdout carries protocol messages only; all logging goes to stderr (a test enforces it)
+- Background saving: answer tool calls immediately while a background thread catches up, then poll every few seconds using the Phase 2 fingerprints (no `watchdog` dependency). `--no-sync` and `--interval` flags. Several servers on one database are safe (WAL, transactions, idempotent syncs)
+- Settings are command flags for now (`--tools`, `--mirror-deletions`, `--interval`); a settings file waits for Phase 6
+- `chatrecall delete` uses SQLite `secure_delete`, so deleted chats are overwritten in the database file
+
 **Done when:** the primary acceptance test passes in Jan: chat normally → chats archived automatically → ask Jan to recall something → correct result.
+
+**Status (2026-11-19): built, acceptance test pending.** Step A spike passed in Jan 0.8.7 with Jan-v3.5-4B: the
+explicit and semi-natural prompts all called `recall_search` with sensible keywords and used the results. The
+misses ("continue where we left off" didn't search; an unasked `app` filter returned nothing; "Jan" read as January;
+`[brackets]` quoted) shaped Step B's tool wording. Step B adds `recall_list`, `recall_conversation`, automatic
+saving while Jan is open, `chatrecall delete`, `--mirror-deletions` and [setup docs](docs/setup.md).
 
 ### Phase 4 — LM Studio importer
 - Version-aware parser (LM Studio warns that its format may change) that detects the format version and handles unknown formats gracefully

@@ -17,6 +17,22 @@ class FakeClock:
         return next(self._ticks)
 
 
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path_factory, monkeypatch):
+    """Every test (and any server it starts) gets an empty fake home folder.
+
+    Without this, code that looks for the chat apps' data in their default places would find the
+    developer's real chats. Subprocesses inherit these variables.
+    """
+    home = tmp_path_factory.mktemp("home")
+    for var in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(var, str(home))
+    for var in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(var, str(home / var.lower()))
+    monkeypatch.setenv("CHATRECALL_HOME", str(home / "chatrecall"))
+    return home
+
+
 @pytest.fixture
 def db_path(tmp_path):
     return tmp_path / "data" / "chatrecall.db"

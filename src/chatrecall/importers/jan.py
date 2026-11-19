@@ -139,12 +139,14 @@ def _to_ms(value: object) -> int | None:
     return int(round(value * 1000)) if value < 100_000_000_000 else int(value)
 
 
-def _text(content: object) -> tuple[str, list[str]]:
-    """Join a message's text parts. Also returns the types of any non-text parts."""
+def _text(content: object) -> tuple[str, list[str], list[str]]:
+    """Join a message's text parts. Also returns the types of any non-text parts, and the names of
+    tools the model called (tool inputs and outputs are not kept: outputs can repeat other chats)."""
     if isinstance(content, str):
-        return content, []
+        return content, [], []
     texts: list[str] = []
     other: list[str] = []
+    tools: list[str] = []
     if isinstance(content, list):
         for part in content:
             if not isinstance(part, dict):
@@ -157,7 +159,9 @@ def _text(content: object) -> tuple[str, list[str]]:
                     texts.append(value)
             else:
                 other.append(str(part.get("type")))
-    return "\n\n".join(texts), other
+                if part.get("type") == "tool_call" and isinstance(part.get("tool_name"), str):
+                    tools.append(part["tool_name"])
+    return "\n\n".join(texts), other, tools
 
 
 def _read_bytes(path: Path) -> bytes | None:
@@ -238,7 +242,7 @@ def read_thread(thread_dir: Path) -> JanThread:
             else:
                 seen_keys[key] = 1
 
-            content, other_parts = _text(record.get("content"))
+            content, other_parts, tools_used = _text(record.get("content"))
             meta = dict(record["metadata"]) if isinstance(record.get("metadata"), dict) else {}
             if (completed := _to_ms(record.get("completed_at"))) is not None:
                 meta["completed_at"] = completed
@@ -246,6 +250,8 @@ def read_thread(thread_dir: Path) -> JanThread:
                 meta["thread_id"] = record["thread_id"]
             if other_parts:
                 meta["non_text_parts"] = other_parts
+            if tools_used:
+                meta["tools_used"] = tools_used
 
             messages.append(
                 MessageIn(
@@ -290,10 +296,21 @@ class JanSyncReport:
         }
 
 
-def sync(archive: Archive, data_dir: Path, *, full: bool = False) -> JanSyncReport:
+def sync(
+    archive: Archive,
+    data_dir: Path,
+    *,
+    full: bool = False,
+    mirror_deletions: bool = False,
+    record: str = "always",
+) -> JanSyncReport:
     """Bring the archive up to date with Jan's chats. Never writes to Jan's files.
 
     ``full`` re-reads every chat instead of skipping the ones whose files look unchanged.
+    ``mirror_deletions`` permanently deletes archived chats that were deleted in Jan (default: keep
+    them, marked as deleted). ``record`` is ``"always"`` or ``"changes"``: whether to log this run in
+    ``sync_runs`` even when nothing changed (the MCP server polls every few seconds, so it uses
+    ``"changes"``).
     """
     started = archive.clock()
     report = JanSyncReport(data_dir=data_dir)
@@ -329,14 +346,24 @@ def sync(archive: Archive, data_dir: Path, *, full: bool = False) -> JanSyncRepo
     # Chats whose folder is gone stay in the archive, marked as deleted in Jan. If threads/ is missing
     # or empty (unplugged drive, Jan reinstalling), assume something is wrong and mark nothing.
     present = {f.name for f in folders}
-    gone = archive.active_source_ids(SOURCE) - present
+    # When mirroring, chats already marked as deleted by earlier syncs go too.
+    gone = archive.active_source_ids(SOURCE, include_deleted=mirror_deletions) - present
     if not folders:
         report.deletion_guard = bool(gone)
     else:
         for source_id in sorted(gone):
-            archive.mark_source_deleted(SOURCE, source_id)
-            archive.clear_sync_fingerprint(SOURCE, source_id)
+            if mirror_deletions:
+                conv = archive.get_conversation(SOURCE, source_id)
+                if conv is not None:
+                    archive.delete_conversation(conv.id)
+            else:
+                archive.mark_source_deleted(SOURCE, source_id)
+                archive.clear_sync_fingerprint(SOURCE, source_id)
             report.threads.append(ThreadOutcome(source_id, "deleted"))
+        if mirror_deletions and gone:
+            archive.erase_leftovers()
 
-    archive.record_sync_run(SOURCE, started, archive.clock(), report.summary())
+    summary = report.summary()
+    if record == "always" or any(summary[k] for k in ("new", "changed", "deleted")):
+        archive.record_sync_run(SOURCE, started, archive.clock(), summary)
     return report

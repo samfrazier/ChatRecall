@@ -188,6 +188,27 @@ def test_non_text_parts_and_odd_values(data_dir):
     assert (m1.content, m1.created_at) == ("plain string content", None)
 
 
+def test_tool_calls_keep_only_the_tool_name(data_dir):
+    recs = lines(data_dir, SOURDOUGH)
+    recs[1]["content"] = [
+        {"type": "text", "text": {"value": "Let me look."}},
+        {
+            "type": "tool_call",
+            "tool_call_id": "abc",
+            "tool_name": "recall_search",
+            "input": {"query": "secret input"},
+            "output": [{"type": "text", "text": "secret output"}],
+        },
+        {"type": "text", "text": {"value": "Found it."}},
+    ]
+    write_lines(data_dir, SOURDOUGH, recs)
+    m1 = jan.read_thread(data_dir / "threads" / SOURDOUGH).messages[1]
+    assert m1.content == "Let me look.\n\nFound it."
+    assert m1.metadata["tools_used"] == ["recall_search"]
+    assert m1.metadata["non_text_parts"] == ["tool_call"]
+    assert "secret" not in json.dumps(m1.metadata)
+
+
 # ---------------------------------------------------------------------------------------------- syncing
 def test_first_sync_imports_everything(archive, data_dir):
     report = jan.sync(archive, data_dir)

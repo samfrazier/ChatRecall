@@ -1,0 +1,213 @@
+"""Run ChatRecall as an MCP server: wire the tools to the archive, keep the archive up to date while
+the chat app is open, and log usage (never content)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import sys
+import threading
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from chatrecall import __version__
+from chatrecall.core import Archive, open_database
+from chatrecall.importers import jan
+from chatrecall.mcp import tools
+from chatrecall.mcp.protocol import Server, ToolError
+
+log = logging.getLogger("chatrecall.mcp")
+
+DEFAULT_INTERVAL = 5.0  # seconds between checks for new or changed chats
+
+
+def instructions(enabled: Sequence[str]) -> str:
+    text = (
+        "ChatRecall gives you the user's saved chat history from their local chat apps (the Jan app and "
+        "LM Studio). When the user refers to anything from an earlier conversation, or asks to continue "
+        "past work, look it up instead of guessing or asking them to repeat it"
+    )
+    if "recall_search" in enabled:
+        text += ": start with recall_search"
+    return text + ". Say which chat the information came from."
+
+
+class UsageLog:
+    """Appends one JSON line per tool call or protocol request: names, times and counts only.
+
+    Query text and results are never written. ``path=None`` logs nothing. Safe to share between threads.
+    """
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+
+    def write(self, record: dict[str, Any]) -> None:
+        if self.path is None:
+            return
+        try:
+            with self._lock:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with self.path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(record) + "\n")
+        except OSError as e:  # logging must never break a tool call
+            log.warning("could not write usage log: %s", e)
+
+
+def build_server(
+    conn_factory: Callable[[], sqlite3.Connection],
+    *,
+    enabled: Sequence[str] = tools.ALL_TOOLS,
+    usage_log: UsageLog | None = None,
+    clock: Callable[[], float] = time.time,
+    now_ms: Callable[[], int] | None = None,
+) -> Server:
+    usage_log = usage_log or UsageLog(None)
+
+    def wrap(name: str, fn: tools.ToolHandler) -> Callable[[dict[str, Any]], str]:
+        def handler(args: dict[str, Any]) -> str:
+            stats, started, outcome = tools.CallStats(), clock(), "ok"
+            try:
+                return fn(args, stats)
+            except ToolError:
+                outcome = "tool_error"
+                raise
+            except Exception:
+                outcome = "internal_error"
+                raise
+            finally:
+                record = {
+                    "time": round(started, 3),
+                    "tool": name,
+                    "ms": round((clock() - started) * 1000, 1),
+                    "outcome": outcome,
+                    "results": stats.results,
+                    "query_chars": stats.query_chars,
+                }
+                if stats.match:
+                    record["match"] = stats.match
+                usage_log.write(record)
+
+        return handler
+
+    ctx_args: dict[str, Any] = {"conn_factory": conn_factory, "enabled": tuple(enabled)}
+    if now_ms is not None:
+        ctx_args["now_ms"] = now_ms
+    selected = tools.build_tools(tools.Context(**ctx_args), wrap)
+
+    def on_message(method: str, params: dict[str, Any]) -> None:
+        """Record protocol traffic: method names only, plus the client's name and version on connect."""
+        if method == "tools/call":
+            return  # logged in more detail by `wrap`
+        record: dict[str, Any] = {"time": round(clock(), 3), "method": method}
+        if method == "initialize":
+            client = params.get("clientInfo") if isinstance(params.get("clientInfo"), dict) else {}
+            record["client"] = f"{client.get('name', '?')} {client.get('version', '')}".strip()
+            record["protocol"] = params.get("protocolVersion")
+        usage_log.write(record)
+
+    return Server(
+        "chatrecall", __version__, selected, instructions=instructions(enabled), on_message=on_message
+    )
+
+
+class Saver(threading.Thread):
+    """Keeps the archive up to date in the background while the chat app runs the server.
+
+    Catches up once at start, then checks every ``interval`` seconds. Unchanged chats are skipped by
+    their file fingerprints, so a check of hundreds of chats takes milliseconds. Uses its own database
+    connection; SQLite's WAL mode lets tool calls read while it writes, and several servers (one per
+    chat app) can share the archive.
+    """
+
+    def __init__(
+        self,
+        db_path: str | Path,
+        jan_dir: str | Path | None = None,
+        *,
+        interval: float = DEFAULT_INTERVAL,
+        mirror_deletions: bool = False,
+    ) -> None:
+        super().__init__(name="chatrecall-saver", daemon=True)
+        self.db_path = db_path
+        self.jan_dir = jan_dir
+        self.interval = interval
+        self.mirror_deletions = mirror_deletions
+        self.stop_event = threading.Event()
+        self.rounds = 0  # completed checks, for tests and status
+
+    def run(self) -> None:
+        try:
+            conn = open_database(self.db_path)
+        except Exception:
+            log.exception("automatic saving is off: could not open the archive")
+            return
+        try:
+            archive = Archive(conn)
+            warned = False
+            while not self.stop_event.is_set():
+                location = jan.find_data_dir(self.jan_dir)
+                if location is None:
+                    if not warned:
+                        log.warning("Jan's data folder wasn't found; will keep looking")
+                        warned = True
+                else:
+                    warned = False
+                    self._sync(archive, location.data_dir)
+                self.rounds += 1
+                self.stop_event.wait(self.interval)
+        finally:
+            conn.close()
+
+    def _sync(self, archive: Archive, data_dir: Path) -> None:
+        try:
+            report = jan.sync(archive, data_dir, mirror_deletions=self.mirror_deletions, record="changes")
+        except Exception:  # never let one bad round stop saving
+            log.exception("saving Jan chats failed; will retry")
+            return
+        s = report.summary()
+        if s["new"] or s["changed"] or s["deleted"]:
+            log.info(
+                "saved Jan chats: %d new, %d changed, %d deleted in Jan (%d messages added)",
+                s["new"],
+                s["changed"],
+                s["deleted"],
+                s["messages_added"],
+            )
+
+    def stop(self, timeout: float = 10.0) -> None:
+        self.stop_event.set()
+        self.join(timeout)
+
+
+def run(
+    db_path: str | Path,
+    *,
+    enabled: Sequence[str] = tools.ALL_TOOLS,
+    usage_log_path: Path | None = None,
+    sync: bool = True,
+    jan_dir: str | Path | None = None,
+    interval: float = DEFAULT_INTERVAL,
+    mirror_deletions: bool = False,
+) -> int:
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="chatrecall: %(message)s")
+    conn = open_database(db_path)  # also creates the database before the saver opens it
+    saver = Saver(db_path, jan_dir, interval=interval, mirror_deletions=mirror_deletions) if sync else None
+    try:
+        server = build_server(lambda: conn, enabled=enabled, usage_log=UsageLog(usage_log_path))
+        if saver is not None:
+            saver.start()
+        log.info(
+            "MCP server ready (tools: %s; automatic saving %s)",
+            ", ".join(server.tools) or "none",
+            f"every {interval:g}s" if saver else "off",
+        )
+        server.serve()
+    finally:
+        if saver is not None:
+            saver.stop()
+        conn.close()
+    return 0
