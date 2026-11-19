@@ -100,3 +100,15 @@ def test_build_match_query():
     assert build_match_query('hello "big world" x') == '"hello" "big world" "x"'
     assert build_match_query('say "AND" OR') == '"say" "AND" "OR"'
     assert build_match_query("...") is None
+
+
+def test_any_words_mode(filled):
+    assert build_match_query("a b", any_words=True) == '"a" OR "b"'
+    hits = search(filled.conn, "garden sourdough", any_words=True)
+    assert {h.conversation_title for h in hits} == {"Garden script", "Bread"}
+
+
+def test_snippet_length(filled):
+    short = search(filled.conn, "garden", snippet_words=2)[0].snippet
+    long = search(filled.conn, "garden", snippet_words=64)[0].snippet
+    assert len(short) < len(long)

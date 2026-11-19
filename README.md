@@ -10,8 +10,8 @@ a local MCP server, even if the chat happened in the other app or with a differe
 > ChatRecall saves your conversations automatically, but your memories belong to you.
 > You decide what to retrieve, what to share, and when to use it.
 
-> **Status: early development.** Jan chats can be archived, searched and exported from the command line.
-> The in-chat recall (MCP server) and LM Studio support are next. See the [roadmap](ROADMAP.md).
+> **Status: early development.** Jan chats are saved automatically while Jan is open, and your model can
+> recall them in Jan through the MCP server. LM Studio support is next. See the [roadmap](ROADMAP.md).
 
 ## Principles
 
@@ -39,10 +39,14 @@ chatrecall search sourdough        # keyword search; "quotes" for exact phrases
 chatrecall show 3                  # read a chat (or use the start of Jan's chat ID)
 chatrecall export 3 -f md          # Markdown, JSON (-f json) or JSONL (-f jsonl); -o FILE or FOLDER
 chatrecall status                  # where the archive is and what's in it
+chatrecall delete 3                # permanently delete one chat from the archive
+chatrecall mcp-config jan          # settings to add ChatRecall in Jan (see docs/setup.md)
 ```
 
-Run `chatrecall sync` whenever you like; it only reads chats that changed. Chats you delete in Jan stay in
-the archive (marked as deleted in Jan). Automatic saving arrives with the MCP server in Phase 3.
+To use it inside Jan, follow [docs/setup.md](docs/setup.md). While Jan is open, ChatRecall saves new and
+changed chats automatically. Without it, run `chatrecall sync` whenever you like; it only reads chats that
+changed. Chats you delete in Jan stay in the archive, marked as deleted in Jan, unless you turn on
+`--mirror-deletions`.
 
 ## Development
 
@@ -55,6 +59,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 ## Docs
 
+- [Setup](docs/setup.md): adding ChatRecall to Jan, the tools, options and privacy
 - [Roadmap](ROADMAP.md): phases, decisions and exit criteria
 - [Design notes](docs/design.md): goals and architecture
 - [Chat storage formats](docs/formats.md): how Jan and LM Studio store chats, and what that means for importing

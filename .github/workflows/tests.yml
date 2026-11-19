@@ -41,6 +41,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install "pytest>=8"
+      # mcp is the official SDK, used only to check our MCP server against the real client.
+      - run: python -m pip install "pytest>=8" "mcp==2.3.0"
       - run: python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
       - run: python -m pytest -q

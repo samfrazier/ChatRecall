@@ -122,6 +122,33 @@ class Archive:
             exists = cur.rowcount > 0 or self._conversation_id(source, source_id) is not None
         return exists
 
+    def delete_conversation(self, conversation_id: int) -> bool:
+        """Permanently delete one chat and all its messages. Returns False if there's no such chat.
+
+        Call :meth:`erase_leftovers` afterwards so the deleted text is also gone from the database files.
+        """
+        with self._transaction():
+            row = self.conn.execute(
+                "SELECT source, source_id FROM conversations WHERE id = ?", (conversation_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            self.conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conversation_id,))
+            self.conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+            self.conn.execute(
+                "DELETE FROM sync_state WHERE source = ? AND source_id = ?", (row["source"], row["source_id"])
+            )
+        return True
+
+    def erase_leftovers(self) -> None:
+        """Make deleted text unrecoverable from the database files.
+
+        ``secure_delete`` (set by :func:`open_database`) zeroes freed pages; rebuilding the full-text
+        index drops the deleted words it still held; the checkpoint clears old pages from the WAL file.
+        """
+        self.conn.execute("INSERT INTO messages_fts (messages_fts) VALUES ('optimize')")
+        self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     # ------------------------------------------------------------------ reads
     def get_conversation(self, source: str, source_id: str) -> StoredConversation | None:
         row = self.conn.execute(
@@ -211,12 +238,12 @@ class Archive:
         )
         return [_conversation(r) for r in rows]
 
-    def active_source_ids(self, source: str) -> set[str]:
-        """Chat IDs from ``source`` that aren't marked as deleted in the app."""
-        rows = self.conn.execute(
-            "SELECT source_id FROM conversations WHERE source = ? AND source_deleted_at IS NULL", (source,)
-        )
-        return {r[0] for r in rows}
+    def active_source_ids(self, source: str, *, include_deleted: bool = False) -> set[str]:
+        """Chat IDs from ``source`` that aren't marked as deleted in the app (or all, if asked)."""
+        sql = "SELECT source_id FROM conversations WHERE source = ?"
+        if not include_deleted:
+            sql += " AND source_deleted_at IS NULL"
+        return {r[0] for r in self.conn.execute(sql, (source,))}
 
     # ------------------------------------------------------------------ sync bookkeeping
     def sync_fingerprint(self, source: str, source_id: str) -> str | None:

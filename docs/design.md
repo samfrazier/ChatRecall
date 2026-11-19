@@ -60,8 +60,8 @@ chatrecall/
 │   ├── importers/     jan.py (Phase 2), lmstudio.py  (ollama_clients.py later)
 │   ├── cli.py         the `chatrecall` command (Phase 2)
 │   ├── export.py      JSON / JSONL / Markdown export (Phase 2)
-│   ├── memory/        retriever.py, embeddings.py, summarizer.py, context.py
-│   └── integrations/  mcp_server.py
+│   ├── mcp/           protocol.py, tools.py, server.py  (Phase 3)
+│   └── memory/        retriever.py, embeddings.py, summarizer.py, context.py
 ├── tests/
 ├── docs/              architecture.md, integrations.md, privacy.md
 ├── README.md, LICENSE (MIT), pyproject.toml
@@ -117,3 +117,33 @@ automatically → ask Jan to recall something whenever you want.
 - **Sync history:** each sync writes a `sync_runs` row with its counts, shown by `chatrecall status`.
 - **CLI:** standard-library `argparse`, zero dependencies. Chats are referred to by ChatRecall's numeric ID or a
   prefix of the app's chat ID. Exports use UTC ISO 8601 times; the terminal shows local time.
+
+## MCP server (Phase 3)
+
+- **Own protocol code, no dependencies.** `mcp/protocol.py` speaks newline-delimited JSON-RPC over stdio and is
+  *dual-era*: legacy clients (2025-11-25 and earlier, including Jan 0.8.x) open with `initialize`; modern ones
+  (2026-07-28) put the version in each request's `_meta`, get `resultType` and caching hints (`ttlMs: 0`,
+  `cacheScope: "private"`) back, and can call `server/discover`. `ping` exists only in the legacy era. CI drives
+  the real server with the official `mcp` SDK client in legacy, auto and 2026-07-28 modes (test-only dependency).
+- **stdout is protocol only.** While serving, `sys.stdout` points at stderr, so a stray `print` can't corrupt
+  the conversation. Logging goes to stderr.
+- **Tools for small models** (`mcp/tools.py`): plain-text results capped at 20,000 characters (Jan cuts at 40,000)
+  with "how to get the next part"; descriptions name the phrases that should trigger a search ("continue where
+  we left off", "what did we decide") and tell the model to search before asking the user. Lessons from the
+  Step A spike with Jan-v3.5-4B: say "Jan app" (bare "Jan" was read as January), don't wrap matches in brackets
+  (models quote them), and if an app filter finds nothing, search all apps (the model set the filter unasked).
+  Messages from the last 2 minutes are left out of search, since they're the question being asked.
+- **Lookup chats:** chats in which the model called ChatRecall's tools repeat other chats. Importers keep the
+  names of tools a message called (`tools_used`, never inputs or outputs), and the tools label these chats and
+  list them after the originals, so recall doesn't build answers on earlier answers (seen in the Phase 3
+  acceptance test). They stay saved and searchable.
+- **Automatic saving:** a background thread (`Saver`) with its own connection syncs at start, then every 5 s.
+  Fingerprints make quiet rounds cheap, and quiet rounds don't write `sync_runs` rows. Several servers (one per
+  chat app) can share the archive: WAL, transactions and idempotent syncs; a test runs two at once.
+- **Deletion:** `chatrecall delete` and opt-in `--mirror-deletions`. `PRAGMA secure_delete` zeroes freed pages,
+  an FTS5 `optimize` drops deleted words from the index, and a `wal_checkpoint(TRUNCATE)` clears the WAL; a test
+  checks a deleted word no longer appears anywhere in the database files.
+- **Usage log** (`logs/mcp-usage.jsonl`): method and tool names, times, durations, result counts and query
+  length only, never query text or results.
+- **Tests never see real chats:** an autouse fixture gives every test (and every server it starts) an empty
+  fake home folder.

@@ -6,8 +6,11 @@
     chatrecall show ID               print one chat
     chatrecall export ID --format md export chats as Markdown, JSON or JSONL
     chatrecall status                where the archive is and what's in it
+    chatrecall delete ID             permanently delete one chat from the archive
+    chatrecall mcp                   run as an MCP server (started by a chat app, not by hand)
+    chatrecall mcp-config jan        print the entry to add in a chat app's MCP settings
 
-Everything except ``sync`` reads only ChatRecall's own database. ``sync`` reads the chat apps'
+Everything except ``sync`` and ``mcp`` reads only ChatRecall's own database. ``sync`` reads the chat apps'
 files and never writes to them. Error messages never include chat text.
 """
 
@@ -93,7 +96,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
         )
 
     with _open(args) as archive:
-        report = jan.sync(archive, location.data_dir, full=args.full)
+        report = jan.sync(archive, location.data_dir, full=args.full, mirror_deletions=args.mirror_deletions)
         s = report.summary()
         _out(f"Jan ({location.data_dir}, found via {location.found_by})")
         _out(
@@ -105,7 +108,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
             f"{s['messages_restored']} restored, {s['messages_superseded']} no longer in Jan (kept)"
         )
         if s["deleted"]:
-            _out(f"  {_plural(s['deleted'], 'chat')} deleted in Jan (kept in the archive)")
+            kept = "also deleted from the archive" if args.mirror_deletions else "kept in the archive"
+            _out(f"  {_plural(s['deleted'], 'chat')} deleted in Jan ({kept})")
         for t in report.threads:
             if t.status == "skipped":
                 _out(f"  Skipped {_short(t.source_id)}: {t.reason}. It will be retried on the next sync.")
@@ -202,6 +206,26 @@ def cmd_search(args: argparse.Namespace) -> int:
             _out(f"    {' '.join(h.snippet.split())}")
         noun = "match" if len(hits) == 1 else "matches"
         _out(f"\n{len(hits)} {noun}. Use `chatrecall show ID` to read a chat.")
+        return 0
+
+
+def cmd_delete(args: argparse.Namespace) -> int:
+    with _open(args) as archive:
+        conv = _resolve(archive, args.ref)
+        count = len(archive.messages(conv.id, include_superseded=True))
+        what = f'chat {conv.id} "{_title(conv)}" ({app_name(conv.source)}, {_plural(count, "message")})'
+        if not args.yes:
+            if not sys.stdin.isatty():
+                raise CommandError("Deleting needs confirmation: run it in a terminal, or add --yes.")
+            print(f"Permanently delete {what} from the archive? This can't be undone.")
+            if conv.source_deleted_at is None:
+                print(f"(It's still in {app_name(conv.source)}, so the next sync will save it again.)")
+            if input("Type yes to delete: ").strip().lower() != "yes":
+                _out("Nothing deleted.")
+                return 1
+        archive.delete_conversation(conv.id)
+        archive.erase_leftovers()
+        _out(f"Deleted {what}.")
         return 0
 
 
@@ -306,6 +330,73 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from chatrecall.mcp import server, tools
+
+    enabled = tools.ALL_TOOLS
+    if args.tools is not None:
+        enabled = tuple(t.strip() for t in args.tools.split(",") if t.strip())
+        unknown = [t for t in enabled if t not in tools.ALL_TOOLS]
+        if unknown:
+            raise CommandError(
+                f"Unknown tool(s): {', '.join(unknown)}. Available: {', '.join(tools.ALL_TOOLS)}"
+            )
+    if args.interval < 1:
+        raise CommandError("--interval must be at least 1 second.")
+    db = _db_path(args)
+    usage_log = None if args.no_usage_log else db.parent / "logs" / "mcp-usage.jsonl"
+    try:
+        return server.run(
+            db,
+            enabled=enabled,
+            usage_log_path=usage_log,
+            sync=not args.no_sync,
+            jan_dir=args.jan_dir,
+            interval=args.interval,
+            mirror_deletions=args.mirror_deletions,
+        )
+    except DatabaseError as e:
+        raise CommandError(str(e)) from None
+
+
+MCP_SERVER_NAME = "chatrecall"
+
+
+def mcp_server_entry(app: str, db: str | None = None, python: str | None = None) -> dict:
+    """The MCP server entry for ``app``'s config, using this Python so it works from a virtualenv."""
+    args = ["-m", "chatrecall"]
+    if db:
+        args += ["--db", str(Path(db).expanduser().resolve())]
+    args.append("mcp")
+    entry: dict = {"command": python or sys.executable, "args": args, "env": {}}
+    if app == "jan":
+        entry["active"] = True
+    return entry
+
+
+def cmd_mcp_config(args: argparse.Namespace) -> int:
+    entry = mcp_server_entry(args.app, args.db)
+    if args.json:
+        _out(json.dumps({"mcpServers": {MCP_SERVER_NAME: entry}}, indent=2))
+        return 0
+    if args.app == "jan":
+        _out("Add ChatRecall in Jan: Settings → MCP Servers → + (add server), then fill in:")
+        _out()
+        _out(f"  Server name: {MCP_SERVER_NAME}")
+        _out(f"  Command:     {entry['command']}")
+        _out(f"  Arguments:   {' '.join(entry['args'])}")
+        _out("  Environment: (none)")
+        _out()
+        _out("Or, if Jan offers to paste JSON, use:")
+    else:
+        _out("Add ChatRecall in LM Studio: Program tab → Install → Edit mcp.json, and merge in:")
+    _out()
+    _out(json.dumps({"mcpServers": {MCP_SERVER_NAME: entry}}, indent=2))
+    _out()
+    _out("ChatRecall never edits the app's settings itself. The model also needs tool calling turned on.")
+    return 0
+
+
 # ---------------------------------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -319,6 +410,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("sync", help="import new or changed chats from Jan")
     p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
     p.add_argument("--full", action="store_true", help="re-read every chat, even ones that look unchanged")
+    p.add_argument(
+        "--mirror-deletions",
+        action="store_true",
+        help="permanently delete archived chats that were deleted in Jan (default: keep them)",
+    )
     p.set_defaults(func=cmd_sync)
 
     p = sub.add_parser("search", help="keyword search across all archived chats")
@@ -356,6 +452,35 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("status", help="show where the archive is and what's in it")
     p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("mcp", help="run as an MCP server over stdio (started by a chat app)")
+    p.add_argument("--tools", metavar="NAMES", help="comma-separated tools to offer (default: all)")
+    p.add_argument(
+        "--no-usage-log",
+        action="store_true",
+        help="don't log tool calls (the log holds only tool name, time, result count and query length)",
+    )
+    p.add_argument("--no-sync", action="store_true", help="don't save new chats automatically; only answer")
+    p.add_argument(
+        "--interval", type=float, default=5.0, metavar="SECONDS", help="how often to check for new chats (5)"
+    )
+    p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
+    p.add_argument(
+        "--mirror-deletions",
+        action="store_true",
+        help="permanently delete archived chats that were deleted in Jan (default: keep them)",
+    )
+    p.set_defaults(func=cmd_mcp)
+
+    p = sub.add_parser("delete", help="permanently delete one chat from the archive")
+    p.add_argument("ref", metavar="ID", help="ChatRecall ID (from `list`) or the start of the app's chat ID")
+    p.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    p.set_defaults(func=cmd_delete)
+
+    p = sub.add_parser("mcp-config", help="print the entry to add in a chat app's MCP settings")
+    p.add_argument("app", choices=("jan", "lmstudio"), help="which app")
+    p.add_argument("--json", action="store_true", help="print only the JSON")
+    p.set_defaults(func=cmd_mcp_config)
     return parser
 
 

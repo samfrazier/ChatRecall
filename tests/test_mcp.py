@@ -1,0 +1,619 @@
+"""The MCP server: protocol handling (both eras), recall_search, the usage log, and real stdio."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from chatrecall import cli
+from chatrecall.core import Archive, MessageIn, open_database
+from chatrecall.mcp import protocol, tools
+from chatrecall.mcp.protocol import (
+    LEGACY_VERSIONS,
+    META_CLIENT_CAPS,
+    META_SERVER_INFO,
+    META_VERSION,
+    MODERN_VERSIONS,
+    Server,
+    Tool,
+    ToolError,
+)
+from chatrecall.mcp.server import Saver, UsageLog, build_server
+
+from conftest import conv, msgs
+
+SRC = Path(__file__).resolve().parent.parent / "src"
+
+MODERN_META = {META_VERSION: MODERN_VERSIONS[0], META_CLIENT_CAPS: {}}
+
+
+def req(method, params=None, id=1):
+    m = {"jsonrpc": "2.0", "id": id, "method": method}
+    if params is not None:
+        m["params"] = params
+    return m
+
+
+def echo_server():
+    def echo(args):
+        if args.get("fail") == "tool":
+            raise ToolError("bad argument")
+        if args.get("fail") == "crash":
+            raise RuntimeError("boom")
+        return f"echo {args.get('text', '')}"
+
+    tool = Tool("echo", "Echo text.", {"type": "object"}, echo)
+    return Server("test", "1.0", [tool], instructions="Use echo.")
+
+
+# ------------------------------------------------------------------------------------------- protocol
+def test_legacy_initialize_echoes_supported_version():
+    s = echo_server()
+    r = s.handle(req("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {}}))
+    assert r["result"]["protocolVersion"] == "2025-06-18"
+    assert r["result"]["serverInfo"] == {"name": "test", "version": "1.0"}
+    assert r["result"]["capabilities"] == {"tools": {"listChanged": False}}
+    assert r["result"]["instructions"] == "Use echo."
+    assert "resultType" not in r["result"]
+
+
+def test_legacy_initialize_offers_newest_legacy_version_for_unknown():
+    r = echo_server().handle(req("initialize", {"protocolVersion": "2099-01-01"}))
+    assert r["result"]["protocolVersion"] == LEGACY_VERSIONS[0]
+
+
+def test_notifications_and_responses_get_no_reply():
+    s = echo_server()
+    assert s.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    assert s.handle({"jsonrpc": "2.0", "id": 5, "result": {}}) is None
+
+
+def test_legacy_tools_list_and_call():
+    s = echo_server()
+    tools_ = s.handle(req("tools/list"))["result"]["tools"]
+    assert tools_ == [{"name": "echo", "description": "Echo text.", "inputSchema": {"type": "object"}}]
+    r = s.handle(req("tools/call", {"name": "echo", "arguments": {"text": "hi"}}, id="a"))
+    assert r == {
+        "jsonrpc": "2.0",
+        "id": "a",
+        "result": {"content": [{"type": "text", "text": "echo hi"}], "isError": False},
+    }
+
+
+def test_tool_errors_are_results_and_crashes_are_hidden(caplog):
+    s = echo_server()
+    r = s.handle(req("tools/call", {"name": "echo", "arguments": {"fail": "tool"}}))["result"]
+    assert r == {"content": [{"type": "text", "text": "bad argument"}], "isError": True}
+    r = s.handle(req("tools/call", {"name": "echo", "arguments": {"fail": "crash"}}))["result"]
+    assert r["isError"] and "boom" not in r["content"][0]["text"]
+
+
+def test_protocol_errors():
+    s = echo_server()
+    assert s.handle(req("nope"))["error"]["code"] == protocol.METHOD_NOT_FOUND
+    assert s.handle(req("tools/call", {"name": "missing"}))["error"]["code"] == protocol.INVALID_PARAMS
+    r = s.handle(req("tools/call", {"name": "echo", "arguments": [1]}))
+    assert r["error"]["code"] == protocol.INVALID_PARAMS
+    assert s.handle([req("ping")])["error"]["code"] == protocol.INVALID_REQUEST
+    assert s.handle({"jsonrpc": "2.0", "id": None, "method": "ping"})["error"]["code"] == (
+        protocol.INVALID_REQUEST
+    )
+    assert s.handle({"id": 1, "method": "ping"})["error"]["code"] == protocol.INVALID_REQUEST
+
+
+def test_modern_requests_carry_result_type_and_server_info():
+    s = echo_server()
+    r = s.handle(req("tools/call", {"name": "echo", "arguments": {"text": "x"}, "_meta": MODERN_META}))
+    assert r["result"]["resultType"] == "complete"
+    assert r["result"]["_meta"][META_SERVER_INFO] == {"name": "test", "version": "1.0"}
+    assert r["result"]["content"][0]["text"] == "echo x"
+    tl = s.handle(req("tools/list", {"_meta": MODERN_META}))["result"]
+    assert (tl["ttlMs"], tl["cacheScope"]) == (0, "private")
+    assert s.handle(req("ping"))["result"] == {}  # legacy only: removed in 2026-07-28
+    assert s.handle(req("ping", {"_meta": MODERN_META}))["error"]["code"] == protocol.METHOD_NOT_FOUND
+
+
+def test_modern_discover():
+    r = echo_server().handle(req("server/discover", {"_meta": MODERN_META}))["result"]
+    assert r["supportedVersions"][0] == MODERN_VERSIONS[0]
+    assert set(LEGACY_VERSIONS) <= set(r["supportedVersions"])
+    assert r["capabilities"] == {"tools": {"listChanged": False}}
+    assert r["instructions"] == "Use echo."
+    assert (r["ttlMs"], r["cacheScope"]) == (0, "private")
+
+
+def test_modern_unsupported_version_and_missing_capabilities():
+    s = echo_server()
+    r = s.handle(req("tools/list", {"_meta": {META_VERSION: "1900-01-01", META_CLIENT_CAPS: {}}}))
+    assert r["error"]["code"] == protocol.UNSUPPORTED_PROTOCOL_VERSION
+    assert r["error"]["data"]["requested"] == "1900-01-01"
+    assert MODERN_VERSIONS[0] in r["error"]["data"]["supported"]
+    r = s.handle(req("tools/list", {"_meta": {META_VERSION: MODERN_VERSIONS[0]}}))
+    assert r["error"]["code"] == protocol.INVALID_PARAMS
+    # A legacy-era client probing with server/discover gets an error, as the spec expects.
+    assert s.handle(req("server/discover"))["error"]["code"] == protocol.INVALID_PARAMS
+
+
+def test_serve_reads_lines_and_writes_one_line_per_reply():
+    s = echo_server()
+    lines = [
+        json.dumps(req("initialize", {"protocolVersion": "2025-11-25"}, id=1)),
+        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        "",
+        "not json",
+        json.dumps(req("tools/call", {"name": "echo", "arguments": {"text": "multi\nline ✓"}}, id=2)),
+    ]
+    out = io.BytesIO()
+    s.serve(io.BytesIO(("\n".join(lines) + "\n").encode()), out)
+    replies = [json.loads(line) for line in out.getvalue().decode().splitlines()]
+    assert [r.get("id") for r in replies] == [1, None, 2]
+    assert replies[1]["error"]["code"] == protocol.PARSE_ERROR
+    assert replies[2]["result"]["content"][0]["text"] == "echo multi\nline ✓"
+
+
+def test_serve_redirects_stray_prints_away_from_stdout(capsys):
+    def noisy(args):
+        print("stray debug output")
+        return "ok"
+
+    s = Server("t", "1", [Tool("noisy", "d", {"type": "object"}, noisy)])
+    out = io.BytesIO()
+    s.serve(io.BytesIO((json.dumps(req("tools/call", {"name": "noisy"})) + "\n").encode()), out)
+    assert json.loads(out.getvalue())["result"]["content"][0]["text"] == "ok"
+    assert "stray debug output" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------------------------------- the tools
+NOW = 1_800_000_000_000  # a fixed "now" (2027) for the tools' recent-message filter
+
+
+@pytest.fixture
+def filled(archive):
+    archive.sync_conversation(
+        conv("garden", source="jan", title="Garden script"),
+        msgs(
+            "Write a Python script that waters my garden",
+            "Use the schedule library and GPIO pin 17",
+            keys=["j1", "j2"],
+            created_at=1_767_225_600_000,
+        ),
+    )
+    archive.sync_conversation(
+        conv("bread", source="lmstudio", title="Bread"),
+        [
+            MessageIn("0", 0, "user", "What hydration for sourdough bread?"),
+            MessageIn("1", 1, "assistant", "Start around 65% hydration."),
+        ],
+    )
+    return archive
+
+
+def ctx(archive, **kw):
+    return tools.Context(conn_factory=lambda: archive.conn, now_ms=lambda: NOW, **kw)
+
+
+def call(archive, tool="recall_search", ctx_kw=None, **args):
+    stats = tools.CallStats()
+    fn = getattr(tools, tool)
+    return fn(ctx(archive, **(ctx_kw or {})), args, stats), stats
+
+
+def test_search_formats_hits_for_models(filled):
+    text, stats = call(filled, query="garden")
+    assert text.startswith("Found 1 matching message for 'garden', best first.")
+    # "Jan app", not "Jan" (which models read as January); no [brackets] around matches.
+    assert 'Chat 1: "Garden script" (Jan app, ' in text
+    assert "User: Write a Python script that waters my garden" in text
+    assert "[" not in text
+    assert text.endswith("call recall_conversation with its chat ID.")
+    assert (stats.results, stats.query_chars, stats.match) == (1, 6, "all")
+
+
+def test_search_points_only_to_enabled_tools(filled):
+    text, _ = call(filled, ctx_kw={"enabled": ("recall_search",)}, query="garden")
+    assert "recall_conversation" not in text
+
+
+def test_search_app_filter_falls_back_to_all_apps(filled):
+    text, _ = call(filled, query="hydration", app="jan")
+    assert text.startswith("Found 2 matching messages for 'hydration'")
+    assert "Nothing matched in Jan app chats, so these are from all apps." in text
+    text, _ = call(filled, query="hydration", app="lmstudio")
+    assert "Found 2 matching messages in LM Studio app chats" in text
+    text, _ = call(filled, query="zebra", app="jan")
+    assert text.startswith("No saved messages in Jan app chats match 'zebra'.")
+
+
+def test_search_falls_back_to_any_word_for_sentences(filled):
+    text, stats = call(filled, query="what did we decide about the garden watering")
+    assert stats.match == "any" and stats.results == 1
+    assert "No message contained all the words" in text
+    assert "Garden script" in text
+
+
+def test_search_skips_the_question_being_asked(filled):
+    """The user's prompt is saved into the archive before the model searches: don't find it."""
+    filled.sync_conversation(
+        conv("now", source="jan", title="Current chat"),
+        [MessageIn("q", 0, "user", "search my chats for garden", created_at=NOW - 5_000)],
+    )
+    text, _ = call(filled, query="garden")
+    assert "Current chat" not in text and "Garden script" in text
+
+
+def test_search_bad_arguments(filled):
+    for args, word in [
+        ({}, "`query` is required"),
+        ({"query": "  "}, "`query` is required"),
+        ({"query": "!!!"}, "no searchable words"),
+        ({"query": "x", "app": "chatgpt"}, "`app` must be one of"),
+        ({"query": "x", "limit": "lots"}, "`limit` must be"),
+    ]:
+        with pytest.raises(ToolError, match=word):
+            call(filled, **args)
+    text, _ = call(filled, query="hydration", limit="1", app="LM Studio")  # forgiving input
+    assert "Found 1 matching message in LM Studio app chats" in text
+
+
+def test_search_output_is_capped(archive):
+    for i in range(30):
+        archive.sync_conversation(conv(f"c{i}", source="jan", title=f"Chat {i}"), msgs("needle " * 200))
+    text, _ = call(archive, ctx_kw={"max_chars": 2000}, query="needle", limit=30)
+    assert len(text) <= 2000
+    assert "Showing the first" in text
+
+
+def test_list_chats(filled):
+    filled.mark_source_deleted("lmstudio", "bread")
+    text, stats = call(filled, "recall_list")
+    assert text.startswith("2 saved chats, most recent first:")
+    assert 'Chat 1: "Garden script" (Jan app, ' in text and "2 messages" in text
+    assert "deleted in the LM Studio app but kept here" in text
+    assert stats.results == 2
+    text, _ = call(filled, "recall_list", title="garden")
+    assert "1 saved chat with 'garden' in the title" in text and "Bread" not in text
+    text, _ = call(filled, "recall_list", app="lmstudio", limit=1)
+    assert text.startswith("1 saved chat from the LM Studio app")
+    text, _ = call(filled, "recall_list", title="zebra")
+    assert text.startswith("No saved chats with 'zebra' in the title.")
+
+
+def test_list_is_capped(archive):
+    for i in range(100):
+        archive.sync_conversation(conv(f"c{i}", source="jan", title="x" * 300), msgs("hi"))
+    text, stats = call(archive, "recall_list", ctx_kw={"max_chars": 3000}, limit=100)
+    assert len(text) <= 3000 and stats.results < 100
+    assert f"showing the first {stats.results}" in text
+
+
+def test_read_conversation_in_parts(archive):
+    archive.sync_conversation(
+        conv("long", source="jan", title="Long chat"),
+        msgs(*[f"message number {i}" for i in range(1, 8)], created_at=1_767_225_600_000),
+    )
+    text, stats = call(archive, "recall_conversation", id=1, max_messages=3)
+    assert text.startswith('Chat 1: "Long chat" (Jan app, ')
+    assert "7 messages." in text and "Showing messages 1–3." in text
+    assert "[1] User (" in text and "message number 1" in text and "[3] User" in text
+    assert "message number 4" not in text
+    assert text.endswith("call recall_conversation with id=1 and start=4.)")
+    assert stats.results == 3
+    text, _ = call(archive, "recall_conversation", id="Chat 1", start=6)
+    assert "Showing messages 6–7." in text and text.endswith("(End of chat.)")
+
+
+def test_read_conversation_caps_long_messages(archive):
+    archive.sync_conversation(conv("big", source="jan"), msgs("a" * 5000, "b" * 5000, "c" * 5000))
+    text, _ = call(archive, "recall_conversation", ctx_kw={"max_chars": 7000}, id=1)
+    assert len(text) <= 7000
+    assert "start=2" in text  # only the first message fit
+    text, _ = call(archive, "recall_conversation", ctx_kw={"max_chars": 2000}, id=1)
+    assert len(text) <= 2000 and "(message cut here)" in text
+
+
+def test_read_conversation_errors(filled):
+    with pytest.raises(ToolError, match="no saved chat with ID 99"):
+        call(filled, "recall_conversation", id=99)
+    with pytest.raises(ToolError, match="`id` is required"):
+        call(filled, "recall_conversation")
+
+
+@pytest.fixture
+def with_lookup(archive):
+    """An original chat, then a newer chat in which the model looked the original up."""
+    archive.sync_conversation(
+        conv("trip", source="jan", title="Asheville trip", updated_at=1_000),
+        msgs("Plan my Asheville weekend", "Sunday: hike Graveyard Fields", created_at=1_000),
+    )
+    lookup = msgs("What did we plan for Asheville?", "On Sunday you hike Graveyard Fields.", created_at=2_000)
+    lookup[1] = MessageIn(
+        "1", 1, "assistant", lookup[1].content, created_at=2_000, metadata={"tools_used": ["recall_search"]}
+    )
+    archive.sync_conversation(conv("ask", source="jan", title="Asheville Sunday", updated_at=2_000), lookup)
+    archive.sync_conversation(  # other tools don't make a lookup chat
+        conv("web", source="jan", title="Asheville weather", updated_at=3_000),
+        [MessageIn("0", 0, "assistant", "Asheville is sunny", metadata={"tools_used": ["web_search"]})],
+    )
+    return archive
+
+
+def test_lookup_chats_are_detected(with_lookup):
+    assert tools.lookup_chat_ids(with_lookup.conn) == {2}
+    assert tools.lookup_chat_ids(with_lookup.conn, {1, 3}) == set()
+    assert tools.lookup_chat_ids(with_lookup.conn, set()) == set()
+
+
+def test_search_puts_original_chats_before_lookups(with_lookup):
+    text, _ = call(with_lookup, query="Graveyard Fields")
+    first, second = text.split("\n\n")[1:3]
+    assert first.startswith('1. Chat 1: "Asheville trip" (Jan app, ')
+    assert second.startswith('2. Chat 2: "Asheville Sunday"') and "a lookup of earlier chats" in second
+    assert "prefer the original chats" in text
+    text, _ = call(with_lookup, query="Graveyard", limit=1)  # the original wins the only slot
+    assert "Chat 1:" in text and "Chat 2:" not in text and "prefer the original" not in text
+
+
+def test_list_puts_original_chats_before_lookups(with_lookup):
+    text, _ = call(with_lookup, "recall_list", title="Asheville")
+    lines = text.splitlines()
+    assert "listed last (prefer the originals)" in lines[0]
+    assert lines[2].startswith('Chat 3: "Asheville weather"')  # most recent original first
+    assert lines[3].startswith('Chat 1: "Asheville trip"')
+    assert lines[4].startswith('Chat 2: "Asheville Sunday"') and lines[4].endswith(
+        "; a lookup of earlier chats)"
+    )
+
+
+def test_reading_a_lookup_chat_says_so(with_lookup):
+    text, _ = call(with_lookup, "recall_conversation", id=2)
+    assert "the original chats are the better source" in text
+    text, _ = call(with_lookup, "recall_conversation", id=1)
+    assert "better source" not in text
+
+
+# ------------------------------------------------------------------------------------ server + usage log
+def test_server_logs_usage_without_content(filled, tmp_path):
+    log_path = tmp_path / "logs" / "usage.jsonl"
+    s = build_server(
+        lambda: filled.conn,
+        usage_log=UsageLog(log_path),
+        clock=iter([10.0, 10.25]).__next__,
+        now_ms=lambda: NOW,
+    )
+    r = s.handle(req("tools/call", {"name": "recall_search", "arguments": {"query": "sourdough secret"}}))
+    assert not r["result"]["isError"]
+    (record,) = [json.loads(line) for line in log_path.read_text().splitlines()]
+    assert record == {
+        "time": 10.0,
+        "tool": "recall_search",
+        "ms": 250.0,
+        "outcome": "ok",
+        "results": 1,
+        "query_chars": 16,
+        "match": "any",
+    }
+    assert "sourdough" not in log_path.read_text()
+
+
+def test_usage_log_records_protocol_methods_without_content(filled, tmp_path):
+    log_path = tmp_path / "usage.jsonl"
+    s = build_server(lambda: filled.conn, usage_log=UsageLog(log_path), clock=lambda: 1.0)
+    s.handle(
+        req("initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "Jan", "version": "1"}})
+    )
+    s.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    s.handle(req("tools/list"))
+    s.handle(req("tools/call", {"name": "recall_search", "arguments": {"query": "bread"}}))
+    records = [json.loads(line) for line in log_path.read_text().splitlines()]
+    assert [r.get("method", r.get("tool")) for r in records] == [
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "recall_search",
+    ]
+    assert records[0]["client"] == "Jan 1" and records[0]["protocol"] == "2025-06-18"
+    assert "bread" not in log_path.read_text()
+
+
+def tool_names(server):
+    return [t["name"] for t in server.handle(req("tools/list"))["result"]["tools"]]
+
+
+def test_server_tool_selection(filled):
+    assert tool_names(build_server(lambda: filled.conn)) == list(tools.ALL_TOOLS)
+    assert tool_names(build_server(lambda: filled.conn, enabled=("recall_list",))) == ["recall_list"]
+    assert tool_names(build_server(lambda: filled.conn, enabled=())) == []
+
+
+def test_tool_definitions_are_written_for_small_models(filled):
+    defs = {
+        d["name"]: d for d in build_server(lambda: filled.conn).handle(req("tools/list"))["result"]["tools"]
+    }
+    search_def = defs["recall_search"]
+    assert search_def["inputSchema"]["required"] == ["query"]
+    assert "pick up where we left off" in search_def["description"]
+    assert "Search first, before saying you don't know" in search_def["description"]
+    assert "Leave this out" in search_def["inputSchema"]["properties"]["app"]["description"]
+    assert defs["recall_conversation"]["inputSchema"]["required"] == ["id"]
+    assert all(d["annotations"]["readOnlyHint"] is True for d in defs.values())
+    only = build_server(lambda: filled.conn, enabled=("recall_search",))
+    (d,) = only.handle(req("tools/list"))["result"]["tools"]
+    assert "recall_conversation" not in d["description"]
+
+
+# --------------------------------------------------------------------------------- automatic saving
+JAN_FIXTURES = Path(__file__).parent / "fixtures" / "jan" / "data"
+
+
+@pytest.fixture
+def jan_data(tmp_path):
+    data = tmp_path / "Jan" / "data"
+    shutil.copytree(JAN_FIXTURES, data)
+    return data
+
+
+def wait_for(predicate, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_saver_catches_up_then_picks_up_changes(db_path, jan_data):
+    open_database(db_path).close()
+    saver = Saver(db_path, jan_data, interval=0.05)
+    saver.start()
+    try:
+        assert wait_for(lambda: saver.rounds >= 1)
+        conn = open_database(db_path)
+        archive = Archive(conn)
+        first = archive.stats()["conversations"]
+        assert first == len([p for p in (jan_data / "threads").iterdir() if p.is_dir()])
+        # A new chat appears in Jan while the server runs.
+        src = next(p for p in (jan_data / "threads").iterdir() if p.is_dir())
+        shutil.copytree(src, jan_data / "threads" / "new-thread-0001")
+        assert wait_for(lambda: archive.stats()["conversations"] == first + 1)
+        runs = conn.execute("SELECT COUNT(*) FROM sync_runs").fetchone()[0]
+        rounds = saver.rounds
+        assert wait_for(lambda: saver.rounds >= rounds + 3)
+        # Quiet rounds don't add sync_runs rows.
+        assert conn.execute("SELECT COUNT(*) FROM sync_runs").fetchone()[0] == runs
+        conn.close()
+    finally:
+        saver.stop()
+    assert not saver.is_alive()
+
+
+def test_two_savers_share_one_archive(db_path, jan_data):
+    open_database(db_path).close()
+    savers = [Saver(db_path, jan_data, interval=0.01) for _ in range(2)]
+    for s in savers:
+        s.start()
+    try:
+        assert wait_for(lambda: all(s.rounds >= 5 for s in savers))
+    finally:
+        for s in savers:
+            s.stop()
+    conn = open_database(db_path)
+    expected = len([p for p in (jan_data / "threads").iterdir() if p.is_dir()])
+    assert Archive(conn).stats()["conversations"] == expected
+    dupes = conn.execute(
+        "SELECT COUNT(*) FROM (SELECT conversation_id, key FROM messages WHERE superseded_at IS NULL"
+        " GROUP BY conversation_id, key HAVING COUNT(*) > 1)"
+    ).fetchone()[0]
+    assert dupes == 0
+    conn.close()
+
+
+def test_saver_waits_quietly_when_jan_is_missing(db_path, tmp_path, caplog):
+    open_database(db_path).close()
+    saver = Saver(db_path, tmp_path / "no-jan-here", interval=0.01)
+    saver.start()
+    try:
+        assert wait_for(lambda: saver.rounds >= 3)
+    finally:
+        saver.stop()
+    assert sum("wasn't found" in r.message for r in caplog.records) == 1
+
+
+# ------------------------------------------------------------------------------------------------- CLI
+def test_mcp_config_prints_entry_for_this_python(capsys, tmp_path):
+    assert cli.main(["--db", str(tmp_path / "a.db"), "mcp-config", "jan", "--json"]) == 0
+    entry = json.loads(capsys.readouterr().out)["mcpServers"]["chatrecall"]
+    assert entry["command"] == sys.executable
+    assert entry["args"] == ["-m", "chatrecall", "--db", str((tmp_path / "a.db").resolve()), "mcp"]
+    assert entry["active"] is True
+    assert cli.main(["mcp-config", "lmstudio", "--json"]) == 0
+    entry = json.loads(capsys.readouterr().out)["mcpServers"]["chatrecall"]
+    assert entry["args"] == ["-m", "chatrecall", "mcp"] and "active" not in entry
+    assert cli.main(["mcp-config", "jan"]) == 0
+    assert "Settings → MCP Servers" in capsys.readouterr().out
+
+
+def test_mcp_rejects_bad_options(capsys):
+    assert cli.main(["mcp", "--tools", "recall_search,rm_rf"]) == 1
+    assert "Unknown tool(s): rm_rf" in capsys.readouterr().err
+    assert cli.main(["mcp", "--interval", "0.1"]) == 1
+    assert "at least 1 second" in capsys.readouterr().err
+
+
+def run_server(db_path, *extra, messages):
+    stdin = "".join(json.dumps(m) + "\n" for m in messages).encode()
+    return subprocess.run(
+        [sys.executable, "-m", "chatrecall", "--db", str(db_path), "mcp", "--no-usage-log", *extra],
+        input=stdin,
+        capture_output=True,
+        timeout=60,
+        env={**os.environ, "PYTHONPATH": str(SRC)},  # CI runs the tests without installing the package
+    )
+
+
+def test_real_stdio_subprocess_keeps_stdout_pure(filled, db_path):
+    """Start `python -m chatrecall mcp` the way a chat app would and talk to it over pipes."""
+    proc = run_server(
+        db_path,
+        "--no-sync",
+        messages=[
+            req(
+                "initialize",
+                {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t"}},
+            ),
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            req("tools/list", id=2),
+            req("tools/call", {"name": "recall_search", "arguments": {"query": "garden"}}, id=3),
+        ],
+    )
+    assert proc.returncode == 0, proc.stderr.decode(errors="replace")
+    replies = [json.loads(line) for line in proc.stdout.decode().splitlines()]  # every line is JSON
+    assert [r["id"] for r in replies] == [1, 2, 3]
+    assert replies[0]["result"]["protocolVersion"] == "2025-06-18"
+    assert "Garden script" in replies[2]["result"]["content"][0]["text"]
+    assert b"automatic saving off" in proc.stderr
+
+
+def test_real_server_saves_jan_chats_in_the_background(db_path, jan_data):
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "chatrecall",
+            "--db",
+            str(db_path),
+            "mcp",
+            "--no-usage-log",
+            "--jan-dir",
+            str(jan_data),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "PYTHONPATH": str(SRC)},
+    )
+    try:
+        proc.stdin.write((json.dumps(req("initialize", {"protocolVersion": "2025-11-25"})) + "\n").encode())
+        proc.stdin.flush()
+        assert json.loads(proc.stdout.readline())["result"]["protocolVersion"] == "2025-11-25"
+
+        def saved():
+            conn = open_database(db_path)
+            try:
+                return Archive(conn).stats()["conversations"] > 0
+            finally:
+                conn.close()
+
+        assert wait_for(saved, timeout=20)
+    finally:
+        proc.stdin.close()  # the chat app closing the server
+        proc.wait(timeout=20)
+    assert proc.returncode == 0
+    assert b"saved Jan chats" in proc.stderr.read()

@@ -1,7 +1,9 @@
 """Keyword search over archived messages (SQLite FTS5, ranked with BM25).
 
 User text is never passed to FTS5 raw: it's split into words and "quoted phrases", each quoted,
-so punctuation or FTS operators in a query can't cause syntax errors. All words must match.
+so punctuation or FTS operators in a query can't cause syntax errors. By default all words must
+match; ``any_words=True`` matches messages containing any of them (BM25 still ranks messages that
+contain more of the words, and rarer words, higher).
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ class SearchHit:
     created_at: int | None
 
 
-def build_match_query(text: str) -> str | None:
+def build_match_query(text: str, *, any_words: bool = False) -> str | None:
     """Turn free text into a safe FTS5 query, or None if it has no searchable words."""
     terms = []
     for phrase, word in _PHRASE_OR_WORD.findall(text):
@@ -41,7 +43,7 @@ def build_match_query(text: str) -> str | None:
                 terms.append('"' + " ".join(words) + '"')
         else:
             terms.append(f'"{word}"')
-    return " ".join(terms) if terms else None
+    return (" OR " if any_words else " ").join(terms) if terms else None
 
 
 def search(
@@ -52,32 +54,40 @@ def search(
     conversation_id: int | None = None,
     include_superseded: bool = False,
     include_thinking: bool = False,
+    any_words: bool = False,
+    snippet_words: int = 16,
+    marks: tuple[str, str] = ("[", "]"),
+    created_before: int | None = None,
     limit: int = 20,
 ) -> list[SearchHit]:
     """Find messages matching ``text``, best first.
 
     By default only current message text is searched; older revisions and the model's
-    "thinking" text are opt-in.
+    "thinking" text are opt-in. ``marks`` surround matched words in snippets. ``created_before``
+    (ms) skips messages created at or after that time; messages with no time are kept.
     """
-    query = build_match_query(text)
+    query = build_match_query(text, any_words=any_words)
     if query is None or limit <= 0:
         return []
     columns = "{content thinking}" if include_thinking else "{content}"
     sql = [
         "SELECT m.id, m.conversation_id, c.source, c.source_id, c.title, m.key, m.revision, m.position,",
         "       m.role, m.superseded_at, m.created_at,",
-        "       snippet(messages_fts, -1, '[', ']', '…', 16) AS snip, bm25(messages_fts) AS rank",
+        "       snippet(messages_fts, -1, ?, ?, '…', ?) AS snip, bm25(messages_fts) AS rank",
         "FROM messages_fts",
         "JOIN messages m ON m.id = messages_fts.rowid",
         "JOIN conversations c ON c.id = m.conversation_id",
         "WHERE messages_fts MATCH ?",
     ]
-    params: list = [f"{columns} : ({query})"]
+    params: list = [marks[0], marks[1], max(1, min(snippet_words, 64)), f"{columns} : ({query})"]
     if not include_superseded:
         sql.append("AND m.superseded_at IS NULL")
     if source is not None:
         sql.append("AND c.source = ?")
         params.append(source)
+    if created_before is not None:
+        sql.append("AND (m.created_at IS NULL OR m.created_at < ?)")
+        params.append(created_before)
     if conversation_id is not None:
         sql.append("AND m.conversation_id = ?")
         params.append(conversation_id)
