@@ -179,3 +179,13 @@ automatically → ask Jan to recall something whenever you want.
     When any original chat matches, lookups are only **named in one line**, not listed; they're listed (labeled)
     only when nothing else matches. If only lookups contain all the words, originals with some of them come first
   - The candidate pool is at least 40 messages, so grouping and dropping lookups still leaves enough
+
+## Memory packages and privacy controls (Phase 5)
+
+- **Local incognito mode:** decided by the chat's title at query time (`🕶` prefix or `[incognito]`, any case), so
+  renaming takes effect on the next save, with no schema change. `core.models.is_incognito` / `INCOGNITO_SQL` are the one
+  definition. The recall tools exclude these chats (`search(exclude_incognito=True)`, `recall_list`, and
+  `recall_conversation` answers that the chat is incognito, with no content); the user's own CLI (`list`, `show`,
+  `search`, `where`) still shows them, marked.
+- **Usage log:** off unless `--usage-log`. Logs connections (`initialize`) and tool calls only, not tool-list requests or
+  notifications. Kept under ~1 MB by dropping the oldest half of the lines (written via a temporary file).

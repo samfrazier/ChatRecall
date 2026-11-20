@@ -144,6 +144,21 @@ tool names only, no tool output imported, files untouched. 179 tests.
   calls and connects only (no tool-list requests, which were ~90% of the lines), and keeps at most the latest ~1 MB. Even
   without content, its timestamps show when someone uses their chats, so no record is kept unless asked for
 
+Agreed 2026-11-20:
+- Step A: local incognito mode and the usage-log change. Step B: `recall_context` plus the copy/paste fallback
+  (`chatrecall context "topic" [--copy]`). Step C: saved packages (`chatrecall package …`, `recall_save`). Step D:
+  readable copies (`--readable-copies`) and `recall_export`. Step E: acceptance test with a made-up multi-chat project
+- Side-effect tools (`recall_save`, `recall_export`) are off by default: they must be named in `--tools`, and the chat
+  apps ask before each call
+- Budgets in tokens, estimated as characters ÷ 4 (no tokenizer dependency): about 2,000 by default, 8,000 at most.
+  Excerpts keep a matching message together with its neighbor, so questions travel with their answers
+- Saved packages come back through `recall_context` (a saved package for the topic comes first), not a separate tool
+- Asking `recall_conversation` for an incognito chat says it's incognito, without content
+- Readable copies include incognito chats: they're the user's own files; incognito only hides chats from the model
+- No new dependencies: the clipboard uses each OS's own command
+
+**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped).
+
 **Done when:** a package for a multi-chat project fits its budget, and pasting it into a fresh chat lets the model continue the work.
 
 ### Phase 6 — Optional always-on service

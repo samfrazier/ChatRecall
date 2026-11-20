@@ -106,9 +106,25 @@ Add these to the arguments after `mcp`, one per box:
 | `--jan-dir PATH` | Jan's data folder, if it isn't found automatically |
 | `--lmstudio-dir PATH` | LM Studio's home or conversations folder, if it isn't found automatically |
 | `--tools NAMES` | Comma-separated tools to offer (default: all) |
-| `--no-usage-log` | Don't keep the usage log (see below) |
+| `--usage-log` | Keep a usage log for troubleshooting (off by default; see Privacy) |
 
 `--db PATH` (a different archive) goes **before** `mcp`, e.g. `-m`, `chatrecall`, `--db`, `/path/to.db`, `mcp`.
+
+## Local incognito mode
+
+Rename a chat in Jan or LM Studio so its title **starts with 🕶** or **contains `[incognito]`** (e.g.
+"🕶 Gift ideas" or "Gift ideas [incognito]"), and it goes into local incognito mode:
+
+> Incognito chats are still saved in your archive, so you keep the record, but your model can't find,
+> list or read them through ChatRecall. Switch it off and they're findable again.
+
+To switch it off, rename the chat back. It takes effect on the next save (within about 5 seconds while
+ChatRecall is running), with nothing to restart.
+
+This is **not** a browser's incognito mode, where nothing is saved: ChatRecall keeps the chat, it only
+keeps it out of recall. You still see incognito chats yourself: `chatrecall list` and `show` mark them,
+your own `chatrecall search` finds them, and `chatrecall where` counts them. If you'd rather not keep a
+chat at all, delete it in the app and run `chatrecall delete ID`.
 
 ## Where your data is
 
@@ -120,9 +136,11 @@ Add these to the arguments after `mcp`, one per box:
 ## Privacy
 
 - Everything stays on your machine. ChatRecall makes no network connections.
-- The **usage log** (`logs/mcp-usage.jsonl` next to the archive) records only which tools and protocol
-  requests ran, when, how long they took, how many results came back and the length of the search text.
-  It never records what was searched for or found. Turn it off with `--no-usage-log`.
+- The **usage log** is **off** unless you add `--usage-log` (useful for troubleshooting). When on, it
+  writes to `logs/mcp-usage.jsonl` next to the archive: which app connected, which tools ran, when, how
+  long they took, how many results came back and the length of the search text. It never records what
+  was searched for or found, and it keeps only the newest ~1 MB. It's off by default because even
+  without content, its times show when you use your chats.
 - When a model uses a tool in Jan or LM Studio, ChatRecall saves only the tool's **name** with the
   message, never the tool's input or output (for ChatRecall's own tools, that output is your history).
 - `chatrecall delete ID` permanently deletes one chat from the archive. Deleted text is overwritten in

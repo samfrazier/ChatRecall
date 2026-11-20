@@ -499,14 +499,80 @@ def test_usage_log_records_protocol_methods_without_content(filled, tmp_path):
     s.handle(req("tools/list"))
     s.handle(req("tools/call", {"name": "recall_search", "arguments": {"query": "bread"}}))
     records = [json.loads(line) for line in log_path.read_text().splitlines()]
-    assert [r.get("method", r.get("tool")) for r in records] == [
-        "initialize",
-        "notifications/initialized",
-        "tools/list",
-        "recall_search",
-    ]
+    # Tool-list requests and notifications aren't logged: Jan sends dozens, and they say nothing useful.
+    assert [r.get("method", r.get("tool")) for r in records] == ["initialize", "recall_search"]
     assert records[0]["client"] == "Jan 1" and records[0]["protocol"] == "2025-06-18"
     assert "bread" not in log_path.read_text()
+
+
+def test_usage_log_keeps_the_newest_lines_under_its_cap(tmp_path):
+    log = UsageLog(tmp_path / "usage.jsonl", max_bytes=2_000)
+    for i in range(200):
+        log.write({"n": i, "pad": "x" * 20})
+    text = (tmp_path / "usage.jsonl").read_text()
+    assert len(text.encode()) <= 2_000
+    rows = [json.loads(line) for line in text.splitlines()]  # whole lines only
+    assert rows[-1]["n"] == 199 and rows[0]["n"] > 100
+    assert [r["n"] for r in rows] == list(range(rows[0]["n"], 200))
+    assert not (tmp_path / "usage.tmp").exists()
+
+
+def test_usage_log_is_off_unless_asked_for(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr("chatrecall.mcp.server.run", lambda db, **kw: seen.update(kw) or 0)
+    db = ["--db", str(tmp_path / "a.db")]
+    assert cli.main([*db, "mcp"]) == 0 and seen["usage_log_path"] is None
+    assert cli.main([*db, "mcp", "--no-usage-log"]) == 0 and seen["usage_log_path"] is None  # old flag
+    assert cli.main([*db, "mcp", "--usage-log"]) == 0
+    assert seen["usage_log_path"] == tmp_path / "logs" / "mcp-usage.jsonl"
+
+
+# ------------------------------------------------------------------------------------- local incognito
+@pytest.fixture
+def with_incognito(archive):
+    archive.sync_conversation(
+        conv("open", source="jan", title="Lake trip"), msgs("canoe rental at the lake", "ok")
+    )
+    archive.sync_conversation(
+        conv("hidden", source="jan", title="\U0001f576 Lake surprise"), msgs("canoe surprise party", "ok")
+    )
+    archive.sync_conversation(
+        conv("tagged", source="lmstudio", title="Gift ideas [Incognito]"), msgs("canoe paddle gift", "ok")
+    )
+    return archive
+
+
+def test_incognito_chats_are_hidden_from_recall(with_incognito):
+    text, stats = call(with_incognito, query="canoe")
+    assert "Lake trip" in text and "surprise" not in text and "gift" not in text.lower()
+    assert stats.results == 1
+    text, _ = call(with_incognito, "recall_list")
+    assert text.startswith("1 saved chat,") and "Lake trip" in text and "surprise" not in text
+    with pytest.raises(ToolError, match="Chat 2 is in local incognito mode"):
+        call(with_incognito, "recall_conversation", id=2)
+    with pytest.raises(ToolError, match="local incognito mode") as e:
+        call(with_incognito, "recall_conversation", id=3)
+    assert "gift" not in str(e.value).lower()
+
+
+def test_incognito_is_switched_off_by_renaming(with_incognito):
+    with_incognito.sync_conversation(
+        conv("hidden", source="jan", title="Lake surprise"), msgs("canoe surprise party", "ok")
+    )
+    text, _ = call(with_incognito, query="canoe")
+    assert "Lake surprise" in text
+
+
+def test_incognito_chats_still_show_for_the_user(with_incognito, db_path, capsys):
+    assert cli.main(["--db", str(db_path), "list"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("[incognito: hidden from recall]") == 2 and "Lake trip" in out
+    assert cli.main(["--db", str(db_path), "show", "2"]) == 0
+    assert "Local incognito mode: saved here, but hidden from recall" in capsys.readouterr().out
+    assert cli.main(["--db", str(db_path), "search", "canoe"]) == 0
+    assert "surprise" in capsys.readouterr().out  # your own search still finds it
+    text, _ = call(with_incognito, "recall_info", ctx_kw={"db_path": db_path})
+    assert "3 chats)" in text  # counted in the archive total
 
 
 def tool_names(server):

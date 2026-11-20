@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from chatrecall.core import Archive
+from chatrecall.core.models import INCOGNITO_SQL
 from chatrecall.importers import apps
 
 
@@ -26,6 +27,7 @@ class AppInfo:
     found_by: str | None
     chats: int = 0
     deleted_in_app: int = 0
+    incognito: int = 0  # saved, but hidden from the recall tools
     messages: int = 0
     last_save: int | None = None  # ms; the last sync that saved something
 
@@ -60,18 +62,19 @@ def describe(
         usage_log=usage_log,
         usage_log_bytes=usage_log.stat().st_size if usage_log.is_file() else None,
     )
-    counts: dict[str, tuple[int, int, int]] = {}
+    counts: dict[str, tuple[int, int, int, int]] = {}
     runs = {}
     if conn is not None:
         rows = conn.execute(
             "SELECT c.source, COUNT(*), SUM(c.source_deleted_at IS NOT NULL),"
-            " SUM((SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.superseded_at IS NULL))"
+            " SUM((SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.superseded_at IS NULL)),"
+            " SUM(" + INCOGNITO_SQL.format(t="c.title") + ")"
             " FROM conversations c GROUP BY c.source"
         )
-        counts = {r[0]: (r[1], r[2] or 0, r[3] or 0) for r in rows}
+        counts = {r[0]: (r[1], r[2] or 0, r[3] or 0, r[4] or 0) for r in rows}
         runs = Archive(conn).last_sync_runs()
     for found in apps.locate(overrides):
-        chats, deleted, messages = counts.get(found.app.name, (0, 0, 0))
+        chats, deleted, messages, incognito = counts.get(found.app.name, (0, 0, 0, 0))
         run = runs.get(found.app.name)
         info.apps.append(
             AppInfo(
@@ -81,6 +84,7 @@ def describe(
                 found.found_by,
                 chats,
                 deleted,
+                incognito,
                 messages,
                 run.finished_at if run else None,
             )
@@ -108,13 +112,15 @@ def as_text(info: DataInfo) -> str:
             " never what was searched or found)"
         )
     else:
-        lines.append("  Usage log: none yet")
+        lines.append("  Usage log: off (it's only kept when ChatRecall runs with --usage-log)")
     lines += ["", "ChatRecall reads (never changes) your chats from:"]
     for a in info.apps:
         if a.reads_from is None:
             lines.append(f"  {a.label}: not found on this computer")
             continue
         deleted = f", {a.deleted_in_app} deleted in {a.label} but kept here" if a.deleted_in_app else ""
+        if a.incognito:
+            deleted += f", {a.incognito} in local incognito mode (saved, but hidden from recall)"
         lines.append(f"  {a.label}: {a.reads_from}")
         lines.append(
             f"    {a.chats} chats saved ({a.messages} messages{deleted}); last new save: {_when(a.last_save)}"

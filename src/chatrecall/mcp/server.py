@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import sys
 import threading
@@ -36,14 +37,21 @@ def instructions(enabled: Sequence[str]) -> str:
     return text + ". Say which chat the information came from."
 
 
-class UsageLog:
-    """Appends one JSON line per tool call or protocol request: names, times and counts only.
+# The usage log never grows past this; when it does, the oldest half is dropped.
+USAGE_LOG_MAX_BYTES = 1_000_000
 
-    Query text and results are never written. ``path=None`` logs nothing. Safe to share between threads.
+
+class UsageLog:
+    """Appends one JSON line per tool call or connection: names, times and counts only.
+
+    Off unless ChatRecall runs with ``--usage-log`` (``path=None`` logs nothing): even without content,
+    its timestamps show when someone uses their chats. Query text and results are never written. Kept
+    under ``max_bytes`` by dropping the oldest lines. Safe to share between threads.
     """
 
-    def __init__(self, path: Path | None) -> None:
+    def __init__(self, path: Path | None, *, max_bytes: int = USAGE_LOG_MAX_BYTES) -> None:
         self.path = path
+        self.max_bytes = max_bytes
         self._lock = threading.Lock()
 
     def write(self, record: dict[str, Any]) -> None:
@@ -54,8 +62,19 @@ class UsageLog:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 with self.path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(record) + "\n")
+                if self.path.stat().st_size > self.max_bytes:
+                    self._trim()
         except OSError as e:  # logging must never break a tool call
             log.warning("could not write usage log: %s", e)
+
+    def _trim(self) -> None:
+        """Keep the newest half (whole lines), written via a temporary file so a crash can't leave half."""
+        data = self.path.read_bytes()
+        keep = data[-(self.max_bytes // 2) :]
+        keep = keep[keep.find(b"\n") + 1 :] if b"\n" in keep else b""
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_bytes(keep)
+        os.replace(tmp, self.path)
 
 
 def build_server(
@@ -107,9 +126,10 @@ def build_server(
     selected = tools.build_tools(tools.Context(**ctx_args), wrap)
 
     def on_message(method: str, params: dict[str, Any]) -> None:
-        """Record protocol traffic: method names only, plus the client's name and version on connect."""
-        if method == "tools/call":
-            return  # logged in more detail by `wrap`
+        """Record connections: which app connected, and with which protocol version. Tool calls are logged
+        in more detail by `wrap`; tool-list requests and notifications (Jan sends dozens) aren't logged."""
+        if method not in ("initialize", "server/discover"):
+            return
         record: dict[str, Any] = {"time": round(clock(), 3), "method": method}
         if method == "initialize":
             client = params.get("clientInfo") if isinstance(params.get("clientInfo"), dict) else {}

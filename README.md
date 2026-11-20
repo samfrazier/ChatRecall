@@ -46,6 +46,9 @@ chatrecall open                    # open the data folder
 chatrecall mcp-config jan          # settings to add ChatRecall in Jan (see docs/setup.md)
 ```
 
+To keep a chat saved but out of recall, rename it in Jan or LM Studio so its title starts with 🕶 or
+contains `[incognito]` ([local incognito mode](docs/setup.md#local-incognito-mode)).
+
 To use it inside Jan or LM Studio, follow [docs/setup.md](docs/setup.md). While either app is open,
 ChatRecall saves new and changed chats from both automatically. Without it, run `chatrecall sync` whenever you like; it only reads chats that
 changed. Chats you delete in an app stay in the archive, marked as deleted in that app, unless you turn on

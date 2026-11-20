@@ -2,7 +2,7 @@
 
 from chatrecall.core.archive import Archive, ConversationSummary, SyncResult, SyncRun
 from chatrecall.core.database import SCHEMA_VERSION, open_database
-from chatrecall.core.models import ConversationIn, MessageIn, StoredConversation, StoredMessage
+from chatrecall.core.models import ConversationIn, MessageIn, StoredConversation, StoredMessage, is_incognito
 from chatrecall.core.paths import default_database_path, default_home
 from chatrecall.core.search import SearchHit, search
 
@@ -19,6 +19,7 @@ __all__ = [
     "SyncRun",
     "default_database_path",
     "default_home",
+    "is_incognito",
     "open_database",
     "search",
 ]

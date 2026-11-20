@@ -30,7 +30,7 @@ from pathlib import Path
 from chatrecall import __version__
 from chatrecall.core import SCHEMA_VERSION, Archive, default_database_path, open_database, search
 from chatrecall.core.database import DatabaseError
-from chatrecall.core.models import StoredConversation
+from chatrecall.core.models import StoredConversation, is_incognito
 from chatrecall.export import FORMATS, ROLE_NAMES, app_name, conversation_record, filename, render
 from chatrecall.importers import apps
 
@@ -148,6 +148,7 @@ def cmd_list(args: argparse.Namespace) -> int:
                             "messages": r.message_count,
                             "updated_at": r.conversation.updated_at,
                             "deleted_in_app": r.conversation.source_deleted_at is not None,
+                            "incognito": is_incognito(r.conversation.title),
                         }
                         for r in rows
                     ],
@@ -167,6 +168,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         for r in rows:
             c = r.conversation
             mark = "  [deleted in app]" if c.source_deleted_at else ""
+            mark += "  [incognito: hidden from recall]" if is_incognito(c.title) else ""
             updated = _local(c.updated_at or c.created_at or c.first_seen_at)
             _out(
                 f"{c.id:>4}  {app_name(c.source):<9}  {r.message_count:>4}  {updated:<16}  {_title(c)}{mark}"
@@ -258,6 +260,10 @@ def cmd_show(args: argparse.Namespace) -> int:
             details.append(conv.model)
         details.append(f"created {_local(conv.created_at)}")
         _out(" · ".join(details))
+        if is_incognito(conv.title):
+            _out(
+                "Local incognito mode: saved here, but hidden from recall (rename it in the app to switch off)"
+            )
         if conv.source_deleted_at:
             _out(
                 f"Deleted in {app_name(conv.source)} on {_local(conv.source_deleted_at)}; kept in the archive."
@@ -414,7 +420,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     if args.interval < 1:
         raise CommandError("--interval must be at least 1 second.")
     db = _db_path(args)
-    usage_log = None if args.no_usage_log else db.parent / "logs" / "mcp-usage.jsonl"
+    usage_log = db.parent / "logs" / "mcp-usage.jsonl" if args.usage_log else None
     try:
         return server.run(
             db,
@@ -544,10 +550,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("mcp", help="run as an MCP server over stdio (started by a chat app)")
     p.add_argument("--tools", metavar="NAMES", help="comma-separated tools to offer (default: all)")
     p.add_argument(
-        "--no-usage-log",
+        "--usage-log",
         action="store_true",
-        help="don't log tool calls (the log holds only tool name, time, result count and query length)",
+        help="keep a usage log for troubleshooting: tool names, times and counts only, never what was"
+        " searched or found (off by default; capped at about 1 MB)",
     )
+    # Before 0.1 the log was on by default and this turned it off; still accepted, now does nothing.
+    p.add_argument("--no-usage-log", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--no-sync", action="store_true", help="don't save new chats automatically; only answer")
     p.add_argument(
         "--interval", type=float, default=5.0, metavar="SECONDS", help="how often to check for new chats (5)"

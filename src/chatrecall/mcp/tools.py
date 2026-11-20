@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from chatrecall.core import Archive, SearchHit, StoredConversation, search
+from chatrecall.core import Archive, SearchHit, StoredConversation, is_incognito, search
 from chatrecall.core.search import build_match_query
 from chatrecall.export import app_name
 from chatrecall.mcp.protocol import Tool, ToolError
@@ -247,6 +247,7 @@ def recall_search(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
             snippet_words=32,
             marks=("", ""),
             created_before=before,
+            exclude_incognito=True,
             limit=max(limit * 4, 40),  # a pool to group by chat and drop lookups from, then cut
         )
 
@@ -397,7 +398,7 @@ def recall_list(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
     title = _str_arg(args, "title")
     stats.query_chars = len(title) if title else 0
     conn = ctx.conn_factory()
-    summaries = Archive(conn).summaries(source=app)
+    summaries = [s for s in Archive(conn).summaries(source=app) if not is_incognito(s.conversation.title)]
     if title:
         words = [w.lower() for w in _WORD.findall(title)]
         summaries = [s for s in summaries if all(w in (s.conversation.title or "").lower() for w in words)]
@@ -476,6 +477,11 @@ def recall_conversation(ctx: Context, args: dict[str, Any], stats: CallStats) ->
     if conv is None:
         hint = " Use recall_search or recall_list to find chat IDs." if ctx.has("recall_list") else ""
         raise ToolError(f"There is no saved chat with ID {raw}.{hint}")
+    if is_incognito(conv.title):
+        raise ToolError(
+            f"Chat {raw} is in local incognito mode: the user chose to keep it saved but out of recall, so its "
+            "content isn't available. Don't guess what it says."
+        )
     messages = archive.messages(conv.id)
     total = len(messages)
     start = _int_arg(args, "start", 1, 1, max(total, 1))
