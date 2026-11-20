@@ -82,6 +82,17 @@ that:
 > When I ask about my own plans, choices, ideas or anything I may have said before, search my saved
 > chats with recall_search before answering, instead of saying you don't know or offering to search.
 
+### Watch for made-up recalls
+
+Small models sometimes *pretend* to look something up: they write something like
+`[[recall_search:query="…"]]` in their reply instead of actually calling the tool, then present
+invented details as if they were your earlier plans. A real lookup shows up in the app as a tool call
+(Jan and LM Studio show it, and ask for approval). If an answer about your past chats has no tool call,
+don't trust it: ask again with "search my saved chats for …".
+
+ChatRecall recognizes these imitated calls when it saves the chat and treats the chat like a lookup, so
+the invented details aren't fed into later recalls or memory packages.
+
 ## The tools
 
 | Tool | What the model can do with it |
@@ -89,9 +100,10 @@ that:
 | `recall_search` | Keyword search across all saved chats; returns chat ID, title, app, date and an excerpt |
 | `recall_list` | List saved chats, most recent first, optionally by title words |
 | `recall_conversation` | Read one saved chat in full, in parts if it's long |
+| `recall_context` | Gather background on one topic from several chats (a memory package), within a size budget |
 | `recall_info` | Say where your chats are saved, how much is saved per app, and when something was last saved |
 
-All four only read. To offer fewer tools, add `--tools` to the arguments, for example the two
+All five only read. To offer fewer tools, add `--tools` to the arguments, for example the two
 arguments `--tools` and `recall_search,recall_conversation`.
 
 ## Options
@@ -109,6 +121,26 @@ Add these to the arguments after `mcp`, one per box:
 | `--usage-log` | Keep a usage log for troubleshooting (off by default; see Privacy) |
 
 `--db PATH` (a different archive) goes **before** `mcp`, e.g. `-m`, `chatrecall`, `--db`, `/path/to.db`, `mcp`.
+
+## Memory packages
+
+A memory package is the most relevant parts of your saved chats on one topic, grouped by chat and kept
+within a size budget, so a model can pick up where you left off.
+
+- **In a chat:** ask to continue a past project ("let's keep working on the garden script") and the
+  model can call `recall_context` to load the background itself.
+- **With any model, even ones that can't use tools:** build the package yourself and paste it in:
+
+  ```bash
+  .venv/bin/chatrecall context garden watering script --copy
+  ```
+
+  `--copy` puts it on your clipboard; without it, it's printed. `--budget 4000` makes it bigger
+  (300 to 8,000 tokens; the default is 2,000, roughly 1,500 words).
+
+Packages follow the same rules as search: only your original chats (chats where you already looked
+something up, and chats in local incognito mode, are left out), each chat's best part first, and every
+matching message comes with its question or answer. The package says which matching chats didn't fit.
 
 ## Local incognito mode
 

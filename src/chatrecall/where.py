@@ -129,6 +129,24 @@ def as_text(info: DataInfo) -> str:
     return "\n".join(lines)
 
 
+def copy_to_clipboard(text: str) -> str:
+    """Put ``text`` on the clipboard with the OS's own command. Returns the command used; raises OSError."""
+    if sys.platform == "darwin":
+        commands = [["pbcopy"]]
+    elif sys.platform.startswith("win"):
+        commands = [["clip"]]  # reads UTF-16 with a BOM, which keeps non-English text intact
+    else:
+        commands = [["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]]
+    for cmd in commands:
+        data = ("\ufeff" + text).encode("utf-16-le") if cmd[0] == "clip" else text.encode("utf-8")
+        try:
+            subprocess.run(cmd, input=data, check=True, timeout=10)
+        except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            continue
+        return cmd[0]
+    raise OSError("no clipboard command found (" + ", ".join(c[0] for c in commands) + ")")
+
+
 def open_folder(folder: Path) -> None:
     """Show a folder in Finder / Explorer / the desktop's file manager."""
     if sys.platform == "darwin":

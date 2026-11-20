@@ -189,3 +189,15 @@ automatically → ask Jan to recall something whenever you want.
   `search`, `where`) still shows them, marked.
 - **Usage log:** off unless `--usage-log`. Logs connections (`initialize`) and tool calls only, not tool-list requests or
   notifications. Kept under ~1 MB by dropping the oldest half of the lines (written via a temporary file).
+- **Memory packages** (`context.py`): `build_package` asks `recall.rank` (the same ordering as `recall_search`, moved
+  out of the MCP tool so both share it) for original chats only, then fills the budget: each matching message with its
+  neighbor (question ↔ answer), in rank order; a piece that doesn't fit is skipped so smaller ones further down still
+  get in; leftover space goes to the best skipped piece, whole messages first and then one cut. The footer (chats that
+  didn't fit, lookups left out) is only added if it fits, so a package never exceeds its budget (checked on 48 real
+  packages). Tokens are estimated as characters ÷ 4. `recall_context` (a read-only tool, and a lookup tool) and
+  `chatrecall context [--copy]` both use it; the clipboard uses `pbcopy`, `clip` (UTF-16) or `wl-copy`/`xclip`/`xsel`.
+- **Imitated tool calls:** a 4B model in Jan wrote `[[recall_search:query=…]]` as reply text and then invented "earlier"
+  details. `recall.lookup_chat_ids` also counts a chat as a lookup when an assistant message imitates a recall tool call
+  (`[[tool`, `tool(`, `tool:`, `"name": "tool"`, `<tool`, for the four recall tools; checked at query time, so already
+  saved chats are covered). Plain mentions and user messages don't count. On the real archive it flagged exactly the one
+  fake chat.

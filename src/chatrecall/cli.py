@@ -7,6 +7,7 @@
     chatrecall export ID --format md export chats as Markdown, JSON or JSONL
     chatrecall status                where the archive is and what's in it
     chatrecall delete ID             permanently delete one chat from the archive
+    chatrecall context TOPIC         a memory package to paste into any chat (--copy: to the clipboard)
     chatrecall where                 where your data is saved and where chats are read from
     chatrecall open                  open the data folder in Finder / Explorer / your file manager
     chatrecall mcp                   run as an MCP server (started by a chat app, not by hand)
@@ -352,6 +353,33 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 0
 
 
+def cmd_context(args: argparse.Namespace) -> int:
+    from chatrecall import context, where
+
+    topic = " ".join(args.topic).strip()
+    with _open(args) as archive:
+        pkg = context.build_package(archive.conn, topic, budget=args.budget, app=args.app)
+    if pkg.empty:
+        raise CommandError(pkg.text)
+    if not args.copy:
+        _out(pkg.text.rstrip())
+        return 0
+    try:
+        used = where.copy_to_clipboard(pkg.text)
+    except OSError as e:
+        _out(pkg.text.rstrip())
+        raise CommandError(
+            f"Couldn't copy to the clipboard ({e}); the package is printed above instead."
+        ) from None
+    noun = "chat" if len(pkg.chats) == 1 else "chats"
+    print(
+        f"Copied a memory package for {topic!r} to the clipboard ({used}): about {pkg.tokens} tokens from "
+        f"{len(pkg.chats)} {noun}. Paste it into any chat.",
+        file=sys.stderr,
+    )
+    return 0
+
+
 def cmd_where(args: argparse.Namespace) -> int:
     from chatrecall import where
 
@@ -537,6 +565,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("status", help="show where the archive is and what's in it")
     p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser(
+        "context",
+        help="a memory package on a topic, to paste into any chat",
+        description="Gather the most relevant parts of your saved chats on one topic, within a size budget, "
+        "to paste into a chat (useful with models that can't use ChatRecall's tools). Like the recall tools, "
+        "it leaves out lookup chats and chats in local incognito mode.",
+    )
+    p.add_argument("topic", nargs="+", help="the project or topic, as a few keywords")
+    p.add_argument(
+        "--budget",
+        type=int,
+        default=2000,
+        metavar="TOKENS",
+        help="maximum size in tokens (default 2000; 300 to 8000)",
+    )
+    p.add_argument("--app", choices=("jan", "lmstudio"), help="only chats from this app")
+    p.add_argument("--copy", action="store_true", help="put it on the clipboard instead of printing it")
+    p.set_defaults(func=cmd_context)
 
     p = sub.add_parser("where", help="where your data is saved and where chats are read from")
     p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")

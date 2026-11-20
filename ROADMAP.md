@@ -157,7 +157,7 @@ Agreed 2026-11-20:
 - Readable copies include incognito chats: they're the user's own files; incognito only hides chats from the model
 - No new dependencies: the clipboard uses each OS's own command
 
-**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped).
+**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped). Step B done: `recall_context` and `chatrecall context [--copy]`.
 
 **Done when:** a package for a multi-chat project fits its budget, and pasting it into a fresh chat lets the model continue the work.
 

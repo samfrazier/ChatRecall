@@ -17,10 +17,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from chatrecall.core import Archive, SearchHit, StoredConversation, is_incognito, search
+from chatrecall.context import DEFAULT_BUDGET, MAX_BUDGET, MIN_BUDGET, build_package
+from chatrecall.core import Archive, SearchHit, StoredConversation, is_incognito
 from chatrecall.core.search import build_match_query
 from chatrecall.export import app_name
 from chatrecall.mcp.protocol import Tool, ToolError
+from chatrecall.recall import LOOKUP_TOOLS, WORD, lookup_chat_ids, rank  # noqa: F401 (re-exported)
 
 DEFAULT_MAX_CHARS = 20_000
 # Speaker labels as the model should read them ("You" would be ambiguous to a model).
@@ -32,20 +34,8 @@ READ_DEFAULT_MESSAGES, READ_MAX_MESSAGES = 40, 200
 # Messages this recent are skipped by search: they're the question being asked right now.
 RECENT_MS = 120_000
 
-ALL_TOOLS = ("recall_search", "recall_list", "recall_conversation", "recall_info")
-# Tools whose use makes a chat a "lookup chat" (its answers repeat other chats). Not recall_info.
-LOOKUP_TOOLS = ("recall_search", "recall_list", "recall_conversation")
-
-# Dropped from a query only when no message contains all of its words (see recall_search).
-_STOPWORD_TEXT = """a about after again all also am an and any are as at be been before being both but by can
-    could did do does doing done for from had has have having he her here hers him his how i if in into is it
-    its just me more most my no nor not now of off on once only or other our ours out over own same she
-    should so some such than that the their theirs them then there these they this those through to too
-    under until up very was we were what when where which while who whom why will with would you your
-    yours chat chats conversation conversations talk talked discuss discussed said say remember recall
-    earlier previous before last time"""
-_STOPWORDS = frozenset(_STOPWORD_TEXT.split())
-_WORD = re.compile(r"\w+", re.UNICODE)
+ALL_TOOLS = ("recall_search", "recall_list", "recall_conversation", "recall_context", "recall_info")
+_WORD = WORD
 
 
 @dataclass
@@ -136,35 +126,8 @@ def _title(conv: StoredConversation) -> str:
 
 # Chats in which the model called ChatRecall's own tools are "lookup chats": their answers repeat other
 # chats. They stay saved and searchable, but originals come first so recall doesn't build answers on
-# answers. Importers record tool names (never inputs or outputs) in message metadata as `tools_used`.
+# answers (see chatrecall.recall).
 LOOKUP_LABEL = "a lookup of earlier chats"
-
-
-def lookup_chat_ids(conn: sqlite3.Connection, ids: set[int] | None = None) -> set[int]:
-    """Which of these chats (or all, if ``ids`` is None) used ChatRecall's tools."""
-    sql = (
-        "SELECT DISTINCT m.conversation_id FROM messages m, json_each(m.metadata, '$.tools_used') t"
-        " WHERE m.superseded_at IS NULL AND t.value IN (" + ", ".join("?" * len(LOOKUP_TOOLS)) + ")"
-    )
-    params: list[Any] = list(LOOKUP_TOOLS)
-    if ids is not None:
-        if not ids:
-            return set()
-        sql += " AND m.conversation_id IN (" + ", ".join("?" * len(ids)) + ")"
-        params += sorted(ids)
-    return {r[0] for r in conn.execute(sql, params)}
-
-
-def _one_per_chat_first(hits: list[SearchHit]) -> list[SearchHit]:
-    """Each chat's best match first (in rank order), then the rest. Keeps one chat that repeats the
-    search words many times (e.g. several failed attempts at the same question) from filling every place."""
-    firsts: list[SearchHit] = []
-    rest: list[SearchHit] = []
-    seen: set[int] = set()
-    for h in hits:
-        (rest if h.conversation_id in seen else firsts).append(h)
-        seen.add(h.conversation_id)
-    return firsts + rest
 
 
 def _originals_first(items: list, key: Callable[[Any], int], lookups: set[int]) -> list:
@@ -179,6 +142,8 @@ def search_description(ctx: Context) -> str:
         if ctx.has("recall_conversation")
         else ""
     )
+    if ctx.has("recall_context"):
+        then += " To pick up a whole project or topic, recall_context gathers more background in one go."
     return (
         "Search the user's saved chat history: all their past conversations in the Jan app and LM Studio. "
         "Use it whenever the user refers to anything from before this conversation, for example "
@@ -236,99 +201,17 @@ def recall_search(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
     if build_match_query(query) is None:
         raise ToolError("`query` has no searchable words: use letters or numbers.")
     conn = ctx.conn_factory()
-    before = ctx.now_ms() - RECENT_MS  # skip the question the user is asking right now
-
-    def run(text: str, any_words: bool, source: str | None) -> list[SearchHit]:
-        return search(
-            conn,
-            text,
-            source=source,
-            any_words=any_words,
-            snippet_words=32,
-            marks=("", ""),
-            created_before=before,
-            exclude_incognito=True,
-            limit=max(limit * 4, 40),  # a pool to group by chat and drop lookups from, then cut
-        )
-
-    def find(source: str | None) -> tuple[list[SearchHit], str]:
-        hits = run(query, False, source)
-        stats.match = "all"
-        if hits:
-            return hits, ""
-        # Models often pass whole sentences. Fall back to messages containing any of the
-        # meaningful words; BM25 still ranks messages with more (and rarer) words first.
-        words = [w for w in _WORD.findall(query) if w.lower() not in _STOPWORDS]
-        if words and len(_WORD.findall(query)) > 1:  # one word: AND and OR are the same
-            stats.match = "any"
-            hits = run(" ".join(words), True, source)
-            if hits:
-                return hits, "No message contained all the words, so these contain some of them.\n"
-        return [], ""
-
-    hits, note = find(app)
-    scope = f" in {app_name(app)} app chats" if app else ""
-    if not hits and app:
-        # Small models set the app filter without being asked. Don't let it hide the answer.
-        hits, note = find(None)
-        if hits:
-            note = f"Nothing matched in {app_name(app)} app chats, so these are from all apps.\n" + note
-            scope = ""
-
-    if not hits:
+    # Skip the question the user is asking right now (it's saved before the model searches).
+    r = rank(conn, query, limit=limit, app=app, created_before=ctx.now_ms() - RECENT_MS)
+    stats.match = r.match
+    scope = f" in {app_name(r.app)} app chats" if r.app else ""
+    if not r.hits:
         stats.results = 0
         return (
             f"No saved messages{scope} match {query!r}. Try different keywords, synonyms, or fewer words. "
             "(Only chats that ChatRecall has saved can be found.)"
         )
-    lookups = lookup_chat_ids(conn, {h.conversation_id for h in hits})
-    words = [w for w in _WORD.findall(query) if w.lower() not in _STOPWORDS]
-    full_originals = [h for h in hits if h.conversation_id not in lookups]
-    partial: set[int] = set()  # message IDs that contain only some of the words
-    if stats.match == "all" and len(words) > 1 and len(full_originals) < limit:
-        # Fill the remaining places with messages containing some of the words. Two cases seen in testing:
-        # the detail is in a message that lacks one search word ("I'd name her Biscuit" vs "dog breed
-        # name"), and lookup chats repeat an earlier question word for word while the original chat
-        # said it differently. Order: all words, then some words; original chats before lookups.
-        seen = {h.message_id for h in hits}
-        extra = [
-            h for h in run(" ".join(words), True, None if scope == "" else app) if h.message_id not in seen
-        ]
-        lookups |= lookup_chat_ids(conn, {h.conversation_id for h in extra})
-        extra_originals = [h for h in extra if h.conversation_id not in lookups]
-        if extra_originals:
-            stats.match = "all+any"
-            partial = {h.message_id for h in extra}
-            full_lookups = [h for h in hits if h.conversation_id in lookups]
-            hits = (
-                full_originals
-                + extra_originals
-                + full_lookups
-                + [h for h in extra if h.conversation_id in lookups]
-            )
-            note += (
-                "Only earlier lookups contained all the words, so original chats containing some of them "
-                "come first.\n"
-                if not full_originals
-                else "Messages containing all the words come first, then messages containing some of them.\n"
-            )
-    originals = [h for h in hits if h.conversation_id not in lookups]
-    collapsed: list[int] = []
-    if originals:
-        # Small models pick lookup chats by their tempting titles even when labeled, so when original
-        # chats were found, lookups are only named in one line instead of listed as results.
-        collapsed = list(dict.fromkeys(h.conversation_id for h in hits if h.conversation_id in lookups))
-        hits = originals
-    # Order: messages with all the words (each chat's best first), then more from those same chats
-    # (where "I'd name her Biscuit" sits next to "a beagle is a lovely breed"), then other chats'
-    # messages with some of the words.
-    full = [h for h in hits if h.message_id not in partial]
-    full_chats = {h.conversation_id for h in full}
-    more_same = [h for h in hits if h.message_id in partial and h.conversation_id in full_chats]
-    others = [h for h in hits if h.message_id in partial and h.conversation_id not in full_chats]
-    # Spreading across chats only helps among full matches (where repeated questions pile up);
-    # partial matches keep their relevance order, so a strong chat's next message beats weak strangers.
-    hits = (_one_per_chat_first(full) + more_same + others)[:limit]
+    hits, note, lookups, collapsed = r.hits, r.note, r.lookups, r.collapsed
     blocks = [_format_hit(i, h, h.conversation_id in lookups) for i, h in enumerate(hits, 1)]
     text, shown = _cap(blocks, ctx.max_chars - 400)  # leave room for the header and footer
     stats.results = shown
@@ -540,6 +423,57 @@ def recall_conversation(ctx: Context, args: dict[str, Any], stats: CallStats) ->
     return f"{header}{shown}\n\n" + "\n\n".join(blocks) + footer
 
 
+# --------------------------------------------------------------------------------------- recall_context
+def context_description(ctx: Context) -> str:
+    return (
+        "Gather background from the user's saved chats (the Jan app and LM Studio) on one topic: the most "
+        "relevant parts of their earlier conversations, grouped by chat, within a size budget. Use it when "
+        "the user wants to continue or pick up a past project ('let's keep working on…', 'where were we "
+        "with…'), asks you to load, bring in or get up to speed on a topic from earlier chats, or when a few "
+        "search results aren't enough background. Pass the topic as a few keywords (e.g. 'garden watering "
+        "script'). Then work from it directly: don't ask the user to repeat what it contains."
+    )
+
+
+CONTEXT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "topic": {
+            "type": "string",
+            "description": "The project or topic, as a few keywords, e.g. 'garden watering script'.",
+        },
+        "budget": {
+            "type": "integer",
+            "minimum": MIN_BUDGET,
+            "maximum": MAX_BUDGET,
+            "description": f"Maximum size in tokens (default {DEFAULT_BUDGET}). Larger gives more detail.",
+        },
+    },
+    "required": ["topic"],
+    "additionalProperties": False,
+}
+
+
+def recall_context(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
+    topic = args.get("topic")
+    if not isinstance(topic, str) or not topic.strip():
+        raise ToolError("`topic` is required: give a few keywords for the project or topic.")
+    if build_match_query(topic) is None:
+        raise ToolError("`topic` has no searchable words: use letters or numbers.")
+    stats.query_chars = len(topic)
+    budget = _int_arg(args, "budget", DEFAULT_BUDGET, MIN_BUDGET, MAX_BUDGET)
+    # Skip the question being asked right now, as search does.
+    pkg = build_package(
+        ctx.conn_factory(), topic.strip(), budget=budget, created_before=ctx.now_ms() - RECENT_MS
+    )
+    stats.results = len(pkg.chats)
+    if pkg.empty:
+        return pkg.text
+    if ctx.has("recall_conversation"):
+        return pkg.text + "\nTo read one of these chats in full, call recall_conversation with its chat ID.\n"
+    return pkg.text
+
+
 # ------------------------------------------------------------------------------------------ recall_info
 def info_description(ctx: Context) -> str:
     return (
@@ -571,6 +505,12 @@ def build_tools(
     specs = {
         "recall_search": ("Search past chats", search_description, SEARCH_SCHEMA, recall_search),
         "recall_list": ("List saved chats", list_description, LIST_SCHEMA, recall_list),
+        "recall_context": (
+            "Gather background on a topic",
+            context_description,
+            CONTEXT_SCHEMA,
+            recall_context,
+        ),
         "recall_info": ("Where your chats are saved", info_description, INFO_SCHEMA, recall_info),
         "recall_conversation": (
             "Read a saved chat",
