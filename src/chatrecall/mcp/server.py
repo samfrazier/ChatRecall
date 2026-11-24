@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import sys
 import threading
@@ -13,7 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from chatrecall import __version__
+from chatrecall import __version__, copies
 from chatrecall.core import Archive, open_database
 from chatrecall.importers import apps
 from chatrecall.mcp import tools
@@ -36,14 +37,32 @@ def instructions(enabled: Sequence[str]) -> str:
     return text + ". Say which chat the information came from."
 
 
-class UsageLog:
-    """Appends one JSON line per tool call or protocol request: names, times and counts only.
+# The usage log never grows past this; when it does, the oldest half is dropped.
+USAGE_LOG_MAX_BYTES = 1_000_000
 
-    Query text and results are never written. ``path=None`` logs nothing. Safe to share between threads.
+
+def app_label(client: dict[str, Any]) -> str | None:
+    """A readable name for the app that connected, from its MCP clientInfo."""
+    name = str(client.get("name") or "").strip()
+    if not name:
+        return None
+    if "lmstudio" in name.lower().replace(" ", "").replace("-", ""):
+        return "LM Studio"  # it reports e.g. "lmstudio-mcp-server-session 1.0.0"
+    version = str(client.get("version") or "").strip()
+    return f"{name} {version}".strip()
+
+
+class UsageLog:
+    """Appends one JSON line per tool call or connection: names, times and counts only.
+
+    Off unless ChatRecall runs with ``--usage-log`` (``path=None`` logs nothing): even without content,
+    its timestamps show when someone uses their chats. Query text and results are never written. Kept
+    under ``max_bytes`` by dropping the oldest lines. Safe to share between threads.
     """
 
-    def __init__(self, path: Path | None) -> None:
+    def __init__(self, path: Path | None, *, max_bytes: int = USAGE_LOG_MAX_BYTES) -> None:
         self.path = path
+        self.max_bytes = max_bytes
         self._lock = threading.Lock()
 
     def write(self, record: dict[str, Any]) -> None:
@@ -54,8 +73,19 @@ class UsageLog:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 with self.path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(record) + "\n")
+                if self.path.stat().st_size > self.max_bytes:
+                    self._trim()
         except OSError as e:  # logging must never break a tool call
             log.warning("could not write usage log: %s", e)
+
+    def _trim(self) -> None:
+        """Keep the newest half (whole lines), written via a temporary file so a crash can't leave half."""
+        data = self.path.read_bytes()
+        keep = data[-(self.max_bytes // 2) :]
+        keep = keep[keep.find(b"\n") + 1 :] if b"\n" in keep else b""
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_bytes(keep)
+        os.replace(tmp, self.path)
 
 
 def build_server(
@@ -67,6 +97,7 @@ def build_server(
     now_ms: Callable[[], int] | None = None,
     db_path: Path | None = None,
     app_overrides: dict[str, Any] | None = None,
+    trust_saves: bool = False,
 ) -> Server:
     usage_log = usage_log or UsageLog(None)
 
@@ -101,20 +132,31 @@ def build_server(
         "enabled": tuple(enabled),
         "db_path": db_path,
         "app_overrides": app_overrides or {},
+        "trust_saves": trust_saves,
     }
     if now_ms is not None:
         ctx_args["now_ms"] = now_ms
-    selected = tools.build_tools(tools.Context(**ctx_args), wrap)
+    ctx = tools.Context(**ctx_args)
+    selected = tools.build_tools(ctx, wrap)
 
     def on_message(method: str, params: dict[str, Any]) -> None:
-        """Record protocol traffic: method names only, plus the client's name and version on connect."""
-        if method == "tools/call":
-            return  # logged in more detail by `wrap`
+        """Record connections: which app connected, and with which protocol version. Tool calls are logged
+        in more detail by `wrap`; tool-list requests and notifications (Jan sends dozens) aren't logged."""
+        if method not in ("initialize", "server/discover"):
+            return
         record: dict[str, Any] = {"time": round(clock(), 3), "method": method}
         if method == "initialize":
             client = params.get("clientInfo") if isinstance(params.get("clientInfo"), dict) else {}
             record["client"] = f"{client.get('name', '?')} {client.get('version', '')}".strip()
             record["protocol"] = params.get("protocolVersion")
+            ctx.session["client"] = app_label(client)  # for recall_save: "written by a model in Jan 0.8.7"
+            # Which MCP features the app supports (names only), e.g. whether it can show the user a
+            # question from ChatRecall directly ("elicitation"), for an in-app approval step.
+            caps = params.get("capabilities") if isinstance(params.get("capabilities"), dict) else {}
+            record["capabilities"] = sorted(
+                f"{k}:{','.join(sorted(v))}" if isinstance(v, dict) and v else str(k) for k, v in caps.items()
+            )
+            ctx.session["capabilities"] = caps
         usage_log.write(record)
 
     return Server(
@@ -167,6 +209,7 @@ class Saver(threading.Thread):
                         continue
                     missing.discard(found.app.name)
                     self._sync(archive, found.app, found.data_dir)
+                self._refresh_copies(conn)
                 self.rounds += 1
                 self.stop_event.wait(self.interval)
         finally:
@@ -190,6 +233,16 @@ class Saver(threading.Thread):
                 s["messages_added"],
             )
 
+    def _refresh_copies(self, conn: sqlite3.Connection) -> None:
+        """Readable copies, if the user turned them on (`chatrecall copies on`)."""
+        try:
+            done = copies.refresh(conn, copies.folder_for(Path(self.db_path)))
+        except Exception:  # never let the copies stop saving
+            log.exception("updating the readable copies failed; will retry")
+            return
+        if done.written or done.removed:
+            log.info("readable copies: %d written, %d removed", done.written, done.removed)
+
     def stop(self, timeout: float = 10.0) -> None:
         self.stop_event.set()
         self.join(timeout)
@@ -205,6 +258,7 @@ def run(
     lmstudio_dir: str | Path | None = None,
     interval: float = DEFAULT_INTERVAL,
     mirror_deletions: bool = False,
+    trust_saves: bool = False,
 ) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="chatrecall: %(message)s")
     conn = open_database(db_path)  # also creates the database before the saver opens it
@@ -222,6 +276,7 @@ def run(
             usage_log=UsageLog(usage_log_path),
             db_path=Path(db_path),
             app_overrides={"jan": jan_dir, "lmstudio": lmstudio_dir},
+            trust_saves=trust_saves,
         )
         if saver is not None:
             saver.start()

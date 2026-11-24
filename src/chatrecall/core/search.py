@@ -12,6 +12,8 @@ import re
 import sqlite3
 from dataclasses import dataclass
 
+from chatrecall.core.models import INCOGNITO_SQL
+
 _PHRASE_OR_WORD = re.compile(r'"([^"]+)"|(\w+)', re.UNICODE)
 _WORD = re.compile(r"\w+", re.UNICODE)
 
@@ -59,6 +61,7 @@ def search(
     snippet_words: int = 16,
     marks: tuple[str, str] = ("[", "]"),
     created_before: int | None = None,
+    exclude_incognito: bool = False,
     limit: int = 20,
 ) -> list[SearchHit]:
     """Find messages matching ``text``, best first.
@@ -68,7 +71,8 @@ def search(
     (ms) skips messages created at or after that time: the question being asked right now. Messages
     with no time of their own (LM Studio) are skipped only if they're a user message that ChatRecall
     first saw after that time *and* is still the last message of its chat (a question with no reply
-    yet). A recent chat that already has its reply stays findable.
+    yet). A recent chat that already has its reply stays findable. ``exclude_incognito`` leaves out
+    chats in local incognito mode (the recall tools do; the user's own CLI search doesn't).
     """
     query = build_match_query(text, any_words=any_words)
     if query is None or limit <= 0:
@@ -86,6 +90,8 @@ def search(
     params: list = [marks[0], marks[1], max(1, min(snippet_words, 64)), f"{columns} : ({query})"]
     if not include_superseded:
         sql.append("AND m.superseded_at IS NULL")
+    if exclude_incognito:
+        sql.append("AND NOT " + INCOGNITO_SQL.format(t="c.title"))
     if source is not None:
         sql.append("AND c.source = ?")
         params.append(source)

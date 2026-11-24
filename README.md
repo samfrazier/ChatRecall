@@ -41,10 +41,16 @@ chatrecall show 3                  # read a chat (or use the start of Jan's chat
 chatrecall export 3 -f md          # Markdown, JSON (-f json) or JSONL (-f jsonl); -o FILE or FOLDER
 chatrecall status                  # where the archive is and what's in it
 chatrecall delete 3                # permanently delete one chat from the archive
+chatrecall context garden script --copy   # a memory package to paste into any chat
+chatrecall package save garden script      # save it for reuse (also: list, show, export, approve, delete)
+chatrecall copies on               # keep a readable Markdown file of every chat, updated automatically
 chatrecall where                   # where your data is saved and where chats are read from
 chatrecall open                    # open the data folder
 chatrecall mcp-config jan          # settings to add ChatRecall in Jan (see docs/setup.md)
 ```
+
+To keep a chat saved but out of recall, rename it in Jan or LM Studio so its title starts with 🕶 or
+contains `[incognito]` ([local incognito mode](docs/setup.md#local-incognito-mode)).
 
 To use it inside Jan or LM Studio, follow [docs/setup.md](docs/setup.md). While either app is open,
 ChatRecall saves new and changed chats from both automatically. Without it, run `chatrecall sync` whenever you like; it only reads chats that

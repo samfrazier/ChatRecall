@@ -12,6 +12,23 @@ from typing import Any
 
 ROLES = ("user", "assistant", "system", "tool")
 
+# Local incognito mode: a chat whose title starts with 🕶 or contains [incognito] is still saved, but
+# left out of every recall tool. The user switches it on and off by renaming the chat in their app.
+INCOGNITO_PREFIX = "\U0001f576"  # 🕶 (with or without the emoji variation selector after it)
+INCOGNITO_TAG = "[incognito]"
+# SQL condition, true for incognito chats; `{t}` is the title column, e.g. "c.title".
+INCOGNITO_SQL = (
+    "(ltrim(COALESCE({t}, '')) LIKE '"
+    + INCOGNITO_PREFIX
+    + "%' OR lower(COALESCE({t}, '')) LIKE '%[incognito]%')"
+)
+
+
+def is_incognito(title: str | None) -> bool:
+    if not title:
+        return False
+    return title.lstrip().startswith(INCOGNITO_PREFIX) or INCOGNITO_TAG in title.lower()
+
 
 @dataclass(frozen=True)
 class ConversationIn:

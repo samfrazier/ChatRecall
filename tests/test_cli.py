@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from chatrecall import cli
-from chatrecall.core import Archive, ConversationIn, open_database
+from chatrecall.core import SCHEMA_VERSION, Archive, ConversationIn, open_database
 from chatrecall.importers import jan
 
 FIXTURES = Path(__file__).parent / "fixtures" / "jan"
@@ -212,7 +212,7 @@ def test_status(env, capsys):
     capsys.readouterr()
     assert env("status") == 0
     out = capsys.readouterr().out
-    assert "schema v2" in out
+    assert f"schema v{SCHEMA_VERSION}" in out
     assert "4 chats (0 deleted in their app), 14 messages, 0 earlier versions" in out
     assert "Last Jan sync:" in out and "(14 new messages)" in out
 

@@ -104,7 +104,41 @@ CREATE TABLE sync_runs (
 CREATE INDEX sync_runs_by_source ON sync_runs (source, finished_at);
 """
 
-MIGRATIONS: list[str] = [_V1, _V2]
+_V3 = """
+-- Saved memory packages (Phase 5). `key` is the normalized name, unique. `origin` is who wrote it:
+-- 'user' (chatrecall package save) or 'model' (recall_save). A model's package isn't trusted until
+-- the user approves it (`approved_at`); the user's own are approved when saved.
+ALTER TABLE memory_items ADD COLUMN key TEXT;
+ALTER TABLE memory_items ADD COLUMN topic TEXT;
+ALTER TABLE memory_items ADD COLUMN origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'model'));
+ALTER TABLE memory_items ADD COLUMN approved_at INTEGER;
+UPDATE memory_items SET key = lower(trim(title)) WHERE key IS NULL;
+CREATE UNIQUE INDEX memory_items_by_key ON memory_items (key);
+"""
+
+_V4 = """
+-- Package names: underscores now separate words ("Garden_Party" is two words, like "Garden Party").
+UPDATE memory_items SET key = trim(replace(replace(key, '_', ' '), '  ', ' '));
+"""
+
+_V5 = """
+-- Settings the user switches with a command, shared by everything that opens the archive (both chat
+-- apps' servers and `chatrecall sync`), e.g. readable_copies = 'on'.
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- Readable copies (Phase 5): which Markdown file holds which chat, and what the chat looked like when it
+-- was written. No foreign key on purpose: a row whose chat is gone tells us which file to remove.
+CREATE TABLE readable_copies (
+    conversation_id INTEGER PRIMARY KEY,
+    path            TEXT    NOT NULL,       -- relative to the copies folder
+    signature       TEXT    NOT NULL
+);
+"""
+
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

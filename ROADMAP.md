@@ -131,7 +131,7 @@ tool names only, no tool output imported, files untouched. 179 tests.
 - Saved, reusable packages (e.g. `python-project.md`) and `recall_save` (requires approval)
 - Copy/export fallback for models that can't call tools
 - **Your data as files** (part two of three, opt-in):
-  - Readable copies: a setting that keeps a Markdown copy of every chat in `<data folder>/chats/`, updated automatically, so your history is also plain files any editor opens. Deleting a chat removes its copy too
+  - Readable copies: a setting that keeps a Markdown copy of every chat in `<data folder>/chats.noindex/` (the name keeps Spotlight out), updated automatically, so your history is also plain files any editor opens. Deleting a chat removes its copy too
   - In-chat export ("give me the file for the trip chat"): writes only into `<data folder>/exports/` and is off unless enabled, since it's the first tool with a side effect
 - **Local incognito mode** (agreed 2026-11-19): rename a chat in Jan or LM Studio so its title starts with `🕶` or contains
   `[incognito]`, and ChatRecall keeps saving it but leaves it out of every recall tool (search, list, read, packages).
@@ -144,7 +144,41 @@ tool names only, no tool output imported, files untouched. 179 tests.
   calls and connects only (no tool-list requests, which were ~90% of the lines), and keeps at most the latest ~1 MB. Even
   without content, its timestamps show when someone uses their chats, so no record is kept unless asked for
 
+Agreed 2026-11-20:
+- Step A: local incognito mode and the usage-log change. Step B: `recall_context` plus the copy/paste fallback
+  (`chatrecall context "topic" [--copy]`). Step C: saved packages (`chatrecall package …`, `recall_save`). Step D:
+  readable copies (`chatrecall copies on`; first planned as a `--readable-copies` flag) and `recall_export`. Step E: acceptance test with a made-up multi-chat project
+- Side-effect tools (`recall_save`, `recall_export`) are off by default: they must be named in `--tools`, and the chat
+  apps ask before each call
+- Budgets in tokens, estimated as characters ÷ 4 (no tokenizer dependency): about 2,000 by default, 8,000 at most.
+  Excerpts keep a matching message together with its neighbor, so questions travel with their answers
+- Saved packages come back through `recall_context` (a saved package for the topic comes first), not a separate tool
+- Asking `recall_conversation` for an incognito chat says it's incognito, without content
+- Readable copies include incognito chats: they're the user's own files; incognito only hides chats from the model
+- No new dependencies: the clipboard uses each OS's own command
+- Saved packages (agreed 2026-11-20, option B): a package **you** save (`chatrecall package save`) comes first in
+  `recall_context` for its topic. A package a **model** saves with `recall_save` is labeled "saved by a model, not checked
+  by you" and only comes back after the original chats, until you approve it (`chatrecall package approve NAME`); then it
+  comes first too. `recall_save` can't overwrite your packages or delete anything, its text is capped at ~2,000 tokens,
+  and updating a model package needs approving again
+- Approving in the app (agreed 2026-11-20): neither Jan 0.8.7 nor LM Studio announces any MCP client features (checked
+  via the connect log), so ChatRecall can't ask the user directly (elicitation). Instead, `--trust-saves` makes the app's
+  own Allow dialog the approval: allowed saves are stored approved, labeled "allowed by the user in the app when saved".
+  Without it, `chatrecall package approve` as above; later, an approve button in the optional GUI
+
+**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped). Step B done: `recall_context` and `chatrecall context [--copy]`. Step C done: saved packages (`chatrecall package …`) and the opt-in `recall_save` (option B: a model's packages wait for approval). Step D done (2026-11-24): readable copies (`chatrecall copies on|off|status`) and the opt-in `recall_export`. Step E done (2026-11-24): acceptance test passed.
+
 **Done when:** a package for a multi-chat project fits its budget, and pasting it into a fresh chat lets the model continue the work.
+
+**Status (2026-11-24): done.** Acceptance test passed with a made-up coding project over five chats in Jan and LM Studio
+(plus an unrelated chat sharing a word). The 2,000-token package held every project chat and decision and left the
+unrelated chat out; pasted into a fresh LM Studio chat with ChatRecall off, the model summarized the project correctly,
+chat by chat, without asking for anything again. Caveat: the small model chose its own next step instead of the one the
+chats named, even with the chats in date order; saying the next step outright works with any model.
+Fixes found along the way: packages cover every chat before adding detail (long code replies had crowded out two of four
+chats), show chats oldest first with times, leave out chats sharing only one topic word, and treat chats where a package
+was pasted as lookups. `tests/test_acceptance.py` keeps the automated half in CI. Follow-up: chat IDs can be reused after
+a deletion (SQLite rowid reuse).
 
 ### Phase 6 — Optional always-on service
 - `chatrecall service install / uninstall / status` using each OS's native mechanism (launchd, Windows startup task, systemd user service)

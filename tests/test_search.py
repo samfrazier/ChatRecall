@@ -112,3 +112,13 @@ def test_snippet_length(filled):
     short = search(filled.conn, "garden", snippet_words=2)[0].snippet
     long = search(filled.conn, "garden", snippet_words=64)[0].snippet
     assert len(short) < len(long)
+
+
+def test_exclude_incognito(archive):
+    from conftest import conv as c
+    from conftest import msgs as m
+
+    archive.sync_conversation(c("a", title="Plans"), m("kayak plans"))
+    archive.sync_conversation(c("b", title="  \U0001f576\ufe0f Secret"), m("kayak secret"))
+    assert len(search(archive.conn, "kayak")) == 2
+    assert [h.conversation_title for h in search(archive.conn, "kayak", exclude_incognito=True)] == ["Plans"]

@@ -179,3 +179,92 @@ automatically → ask Jan to recall something whenever you want.
     When any original chat matches, lookups are only **named in one line**, not listed; they're listed (labeled)
     only when nothing else matches. If only lookups contain all the words, originals with some of them come first
   - The candidate pool is at least 40 messages, so grouping and dropping lookups still leaves enough
+
+## Memory packages and privacy controls (Phase 5)
+
+- **Local incognito mode:** decided by the chat's title at query time (`🕶` prefix or `[incognito]`, any case), so
+  renaming takes effect on the next save, with no schema change. `core.models.is_incognito` / `INCOGNITO_SQL` are the one
+  definition. The recall tools exclude these chats (`search(exclude_incognito=True)`, `recall_list`, and
+  `recall_conversation` answers that the chat is incognito, with no content); the user's own CLI (`list`, `show`,
+  `search`, `where`) still shows them, marked.
+- **Usage log:** off unless `--usage-log`. Logs connections (`initialize`) and tool calls only, not tool-list requests or
+  notifications. Kept under ~1 MB by dropping the oldest half of the lines (written via a temporary file).
+- **Memory packages** (`context.py`): `build_package` asks `recall.rank` (the same ordering as `recall_search`, moved
+  out of the MCP tool so both share it) for original chats only, then fills the budget: each matching message with its
+  neighbor (question ↔ answer), in rank order; a piece that doesn't fit is skipped so smaller ones further down still
+  get in; leftover space goes to the best skipped piece, whole messages first and then one cut. The footer (chats that
+  didn't fit, lookups left out) is only added if it fits, so a package never exceeds its budget (checked on 48 real
+  packages). Tokens are estimated as characters ÷ 4. `recall_context` (a read-only tool, and a lookup tool) and
+  `chatrecall context [--copy]` both use it; the clipboard uses `pbcopy`, `clip` (UTF-16) or `wl-copy`/`xclip`/`xsel`.
+- **Imitated tool calls:** a 4B model in Jan wrote `[[recall_search:query=…]]` as reply text and then invented "earlier"
+  details. `recall.lookup_chat_ids` also counts a chat as a lookup when an assistant message imitates a recall tool call
+  (`[[tool`, `tool(`, `tool:`, `"name": "tool"`, `<tool`, for the four recall tools; checked at query time, so already
+  saved chats are covered). Plain mentions and user messages don't count. On the real archive it flagged exactly the one
+  fake chat.
+- **Saved packages** (`packages.py`, schema v3 adds `key`, `topic`, `origin`, `approved_at` to `memory_items`): yours
+  (`chatrecall package save`) are trusted; a model's (`recall_save`, opt-in via `KNOWN_TOOLS` / `OPT_IN_TOOLS`) wait for
+  `chatrecall package approve`. `build_package` puts trusted saved packages first, then the chats, then unchecked ones
+  only if there's room, labeled "written by a model in <app>, not checked by the user". A package belongs to a topic when
+  the meaningful words of its name (or topic) and the topic asked about contain one another. `recall_save` can't change
+  the user's packages or delete anything; text is capped at ~2,000 tokens; an update resets approval. The app name comes
+  from the MCP `clientInfo` at connect (LM Studio reports `lmstudio-mcp-server-session`, shown as "LM Studio").
+- **Tried in Jan (2026-11-19):** asked to "load my plan, then save a summary", Jan-v3.5-4B made five recall calls, wrote
+  the summary into its reply and never called `recall_save`; asked directly afterwards, it saved it. Jan didn't prompt,
+  because "Always allow ChatRecall" (chosen in Phase 3) covers every tool of the server, new ones included; ChatRecall's
+  own approval (option B) is what still stands between a model's summary and the top of recall. `recall_save` is now
+  annotated `readOnlyHint: false`. `recall_list`, like search, names lookup chats in one line when originals exist (the
+  model had opened listed lookups first).
+- **Approval in the app:** the connect line of the usage log records the MCP client features each app announces (names
+  only). Jan 0.8.7 and LM Studio announce none, so no elicitation. `--trust-saves` makes the app's own per-call Allow dialog
+  the approval (`approved_in_app` in the package's metadata; approving later with the CLI replaces it). `recall_save`'s
+  description and result say which mode is on. Save wording: everyday phrases in the description, and when `recall_save`
+  is on, `recall_context` / `recall_conversation` results end with a reminder to call it if the user asked to save.
+- **Tried `--trust-saves` in Jan (2026-11-19):** "Remember that <a new detail>" was taken as a
+  recall (an imitated `[[recall_search:…]]` and "noted in memory"); "yes save it" then saved, approved in the app. The
+  saved text carried the imitated markup and a name with underscores (like `Garden_Party_2026`). Fixes: `recall.WORD` is letters and
+  digits only (underscores split words; schema v4 re-keys saved packages), `[[…]]` markup is stripped from a model's
+  saves, and the descriptions say that "remember that …" with new information means save (the search description says so
+  too when `recall_save` is on). With the tool off, the model claimed "I've saved the detail" anyway: docs say how to tell.
+- **Readable copies** (`copies.py`, agreed 2026-11-24): one switch, `chatrecall copies on|off`, stored in the archive
+  (schema v5 adds a `settings` table) instead of a `--readable-copies` flag: with a flag, Jan's server, LM Studio's server
+  and `sync` would each need it, and copies would silently stop when one lacked it. `copies.refresh` runs after every
+  Saver round, after `sync` and after `delete`. Schema v5's `readable_copies` table maps each chat to its file and a
+  signature (format version, `last_synced_at`, deleted-in-app time, title, count and newest ID of current messages); a
+  chat is re-rendered only when its signature, file name or file is missing or different. It has no foreign key on
+  purpose: a row whose chat is gone names the file to remove. Files are `chats.noindex/<App>/<date> <title> (<id>).md`, written
+  to a temporary file and renamed (two servers may refresh at once), with the current version of each message only.
+  Incognito chats are included. The `.noindex` folder name keeps Spotlight out: tested on macOS, the data folder in
+  Application Support is indexed, and a `.metadata_never_index` file has no effect on a folder (only on a volume). `copies off --remove`
+  deletes only the files listed in the table, then the folder if it's empty.
+- **`recall_export`** (opt-in, `readOnlyHint: false`): the model passes a chat ID and `md`/`json`; the file name comes from
+  the chat's title and ID through the same `safe_name`, never from the model, and goes into `exports/` next to the
+  archive, opened with mode `x` so nothing is overwritten ("(2)", "(3)", … on repeats). Incognito chats are refused, as
+  in `recall_conversation`. `where` / `recall_info` show both folders.
+- **Tried in Jan (2026-11-24):** asked for "the file for my garden chat" with no such chat saved, Jan-v3.5-4B called
+  `recall_list(title=garden)`, which found the chat being asked in (Jan titles a new chat after its first question), and
+  exported that. `recall.current_chat_ids` (for Jan, any question of the user's from the last 2 minutes, since Jan saves a half-written reply between tool calls; for LM Studio, an unanswered last question) now keeps that chat out of `recall_list`, and `recall_export` refuses it with a hint to say no
+  chat matched. Also seen: a copy renamed in Finder is left alone (it's the user's file now) and the copy is written again
+  under its proper name.
+- **Acceptance test (2026-11-24), part 1:** a made-up coding project over five chats in both apps (plus an unrelated chat
+  sharing one word). The first package (2,000 tokens) held only two chats: the model's replies were 400-1,500 tokens,
+  mostly code, while the decisions sat in the user's 20-50-token messages in the other chats. `build_package` now fills
+  in two passes: breadth (each matching chat, best first, gets its best piece: the user's words whole, the reply cut to
+  a fair share of what's left, at least ~250 tokens per chat) and then depth (in rank order, finish cut messages and add
+  more pieces). After the change the package held all five project chats and every decision, and none of 260 real
+  packages (four budgets) went over budget. Also: when some chats contain all of a topic's words, chats with only one of
+  them are left out (an "alarm clock" chat for "tide clock"; all but one word for longer topics,
+  `recall.chat_word_counts`). Seen too: a follow-up typed into a new chat without naming the project (a bare
+  "change that setting") can't be found by any topic search; the setup docs suggest naming the project. And LM
+  Studio can put a new conversation into an older, empty chat, which keeps that chat's ID.
+- **`tests/test_acceptance.py`** keeps the automated half in CI: a multi-chat project in both apps, every decision in the
+  package within budget, the one-shared-word chat left out, long replies not crowding out other chats, saved summary first.
+- **Acceptance test, part 2 (paste):** with only the pasted package, LM Studio's model continued the project with the right
+  decisions but skipped the next step the user had named: the chats were in relevance order, all dated the same day.
+  Packages now show the chosen chats oldest first, with times, and say so, so they end with the latest word. The paste
+  test also showed that a chat where a package was pasted matches every topic word; `recall.lookup_chat_ids` now counts
+  a message containing `PACKAGE_HEADER` as a lookup. (Also seen: SQLite reuses the ID of the newest chat after it's
+  deleted, so a ChatRecall ID can later name a different chat. Left for a later phase; it needs a table rebuild.)
+- **Acceptance test, result:** second paste, chats in date order ending with the user's stated next step: the
+  LM Studio model's status table was right chat by chat (each decision, the bug fix, the open question, the plan) and it asked for nothing again, but it again proposed its own next step and stopped before writing code.
+  Counted as passed (agreed 2026-11-24): the package carries what's needed in the right order; following a stated next
+  step is the model's part.

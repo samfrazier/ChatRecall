@@ -7,6 +7,9 @@
     chatrecall export ID --format md export chats as Markdown, JSON or JSONL
     chatrecall status                where the archive is and what's in it
     chatrecall delete ID             permanently delete one chat from the archive
+    chatrecall context TOPIC         a memory package to paste into any chat (--copy: to the clipboard)
+    chatrecall package save NAME     save a memory package (also: list, show, export, approve, delete)
+    chatrecall copies on             keep a readable Markdown copy of every chat (off: stop; status)
     chatrecall where                 where your data is saved and where chats are read from
     chatrecall open                  open the data folder in Finder / Explorer / your file manager
     chatrecall mcp                   run as an MCP server (started by a chat app, not by hand)
@@ -30,7 +33,7 @@ from pathlib import Path
 from chatrecall import __version__
 from chatrecall.core import SCHEMA_VERSION, Archive, default_database_path, open_database, search
 from chatrecall.core.database import DatabaseError
-from chatrecall.core.models import StoredConversation
+from chatrecall.core.models import StoredConversation, is_incognito
 from chatrecall.export import FORMATS, ROLE_NAMES, app_name, conversation_record, filename, render
 from chatrecall.importers import apps
 
@@ -130,7 +133,19 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     _out(f"  Skipped {_short(t.source_id)}: {t.reason}. It will be retried on the next sync.")
             if report.deletion_guard:
                 _out(f"  {label}'s chat folder is missing or empty, so no chats were marked as deleted.")
+        _refresh_copies(archive, args, verbose=True)
         return 0
+
+
+def _refresh_copies(archive: Archive, args: argparse.Namespace, *, verbose: bool = False) -> None:
+    from chatrecall import copies
+
+    try:
+        done = copies.refresh(archive.conn, copies.folder_for(_db_path(args)))
+    except OSError as e:
+        raise CommandError(f"Couldn't update the readable copies: {e}") from None
+    if verbose and (done.written or done.removed):
+        _out(f"Readable copies: {done.written} written, {done.removed} removed")
 
 
 def cmd_list(args: argparse.Namespace) -> int:
@@ -148,6 +163,7 @@ def cmd_list(args: argparse.Namespace) -> int:
                             "messages": r.message_count,
                             "updated_at": r.conversation.updated_at,
                             "deleted_in_app": r.conversation.source_deleted_at is not None,
+                            "incognito": is_incognito(r.conversation.title),
                         }
                         for r in rows
                     ],
@@ -167,6 +183,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         for r in rows:
             c = r.conversation
             mark = "  [deleted in app]" if c.source_deleted_at else ""
+            mark += "  [incognito: hidden from recall]" if is_incognito(c.title) else ""
             updated = _local(c.updated_at or c.created_at or c.first_seen_at)
             _out(
                 f"{c.id:>4}  {app_name(c.source):<9}  {r.message_count:>4}  {updated:<16}  {_title(c)}{mark}"
@@ -240,6 +257,7 @@ def cmd_delete(args: argparse.Namespace) -> int:
                 _out("Nothing deleted.")
                 return 1
         archive.delete_conversation(conv.id)
+        _refresh_copies(archive, args)  # its readable copy goes too
         archive.erase_leftovers()
         _out(f"Deleted {what}.")
         return 0
@@ -258,6 +276,10 @@ def cmd_show(args: argparse.Namespace) -> int:
             details.append(conv.model)
         details.append(f"created {_local(conv.created_at)}")
         _out(" · ".join(details))
+        if is_incognito(conv.title):
+            _out(
+                "Local incognito mode: saved here, but hidden from recall (rename it in the app to switch off)"
+            )
         if conv.source_deleted_at:
             _out(
                 f"Deleted in {app_name(conv.source)} on {_local(conv.source_deleted_at)}; kept in the archive."
@@ -346,6 +368,141 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 0
 
 
+def cmd_context(args: argparse.Namespace) -> int:
+    from chatrecall import context, where
+
+    topic = " ".join(args.topic).strip()
+    with _open(args) as archive:
+        pkg = context.build_package(archive.conn, topic, budget=args.budget, app=args.app)
+    if pkg.empty:
+        raise CommandError(pkg.text)
+    if not args.copy:
+        _out(pkg.text.rstrip())
+        return 0
+    try:
+        used = where.copy_to_clipboard(pkg.text)
+    except OSError as e:
+        _out(pkg.text.rstrip())
+        raise CommandError(
+            f"Couldn't copy to the clipboard ({e}); the package is printed above instead."
+        ) from None
+    noun = "chat" if len(pkg.chats) == 1 else "chats"
+    print(
+        f"Copied a memory package for {topic!r} to the clipboard ({used}): about {pkg.tokens} tokens from "
+        f"{len(pkg.chats)} {noun}. Paste it into any chat.",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def _package_line(p) -> str:
+    from chatrecall.context import tokens
+
+    status = "yours" if p.origin == "user" else ("model, approved" if p.trusted else "model, NOT CHECKED")
+    return f"{p.name}  ({status}; about {tokens(p.body)} tokens; updated {_local(p.updated_at)})"
+
+
+def cmd_package(args: argparse.Namespace) -> int:
+    from chatrecall import context, packages
+
+    with _open(args) as archive:
+        conn = archive.conn
+        try:
+            if args.action == "save":
+                name = " ".join(args.name)
+                if args.from_file:
+                    path = Path(args.from_file).expanduser()
+                    try:
+                        body, sources = path.read_text(encoding="utf-8"), []
+                    except (OSError, UnicodeDecodeError) as e:
+                        raise CommandError(f"Couldn't read {path}: {e}") from None
+                    topic = args.topic or name
+                else:
+                    topic = args.topic or name
+                    built = context.build_package(conn, topic, budget=args.budget, include_saved=False)
+                    if built.empty:
+                        raise CommandError(built.text)
+                    body, sources = built.text, built.chats
+                saved = packages.save_user(conn, name, body, topic=topic, sources=sources, replace=args.force)
+                _out(f"Saved {_package_line(saved)}")
+                _out(f'It comes first whenever a recall about "{topic}" happens.')
+            elif args.action == "list":
+                rows = packages.all_packages(conn)
+                if args.json:
+                    _out(json.dumps([packages.as_dict(p) for p in rows], indent=2))
+                elif not rows:
+                    _out("No saved packages. Save one with `chatrecall package save NAME`.")
+                else:
+                    for p in rows:
+                        _out(_package_line(p))
+                    waiting = sum(1 for p in rows if not p.trusted)
+                    if waiting:
+                        _out(
+                            f"\n{waiting} written by a model and not checked yet: review with `chatrecall package show"
+                            " NAME`, then `chatrecall package approve NAME` (or `delete`)."
+                        )
+            elif args.action == "show":
+                p = _get_package(conn, args.name)
+                _out(f"{p.name}: {p.label()}")
+                if p.topic and not normalize_eq(p.topic, p.name):
+                    _out(f"Topic: {p.topic}")
+                if p.sources:
+                    _out("From chats: " + ", ".join(map(str, p.sources)))
+                _out()
+                _out(p.body.rstrip())
+            elif args.action == "export":
+                p = _get_package(conn, args.name)
+                text = f"# {p.name}\n\n_{p.label()}_\n\n{p.body.rstrip()}\n"
+                if not args.output:
+                    _out(text.rstrip())
+                    return 0
+                out = Path(args.output).expanduser()
+                if out.is_dir():
+                    out = out / (("-".join(p.key.split()) or "package") + ".md")
+                if out.exists() and not args.force:
+                    raise CommandError(f"{out} already exists. Use --force to overwrite it.")
+                out.write_text(text, encoding="utf-8")
+                _out(f"Wrote {out}")
+            elif args.action == "approve":
+                p = packages.approve(conn, " ".join(args.name))
+                _out(f"Approved {_package_line(p)}")
+                _out("It now comes first whenever a recall about its topic happens.")
+            elif args.action == "delete":
+                p = _get_package(conn, args.name)
+                if not args.yes:
+                    if not sys.stdin.isatty():
+                        raise CommandError("Deleting needs confirmation: run it in a terminal, or add --yes.")
+                    if (
+                        input(f"Permanently delete the package {p.name!r}? Type yes to delete: ")
+                        .strip()
+                        .lower()
+                        != "yes"
+                    ):
+                        _out("Nothing deleted.")
+                        return 1
+                packages.delete(conn, p.key)
+                _out(f"Deleted the package {p.name!r}.")
+        except packages.PackageError as e:
+            raise CommandError(str(e)) from None
+    return 0
+
+
+def normalize_eq(a: str, b: str) -> bool:
+    from chatrecall.packages import normalize
+
+    return normalize(a) == normalize(b)
+
+
+def _get_package(conn, name_parts):
+    from chatrecall import packages
+
+    ref = " ".join(name_parts)
+    p = packages.get(conn, ref)
+    if p is None:
+        raise CommandError(f"No saved package matches {ref!r}. Run `chatrecall package list` to see them.")
+    return p
+
+
 def cmd_where(args: argparse.Namespace) -> int:
     from chatrecall import where
 
@@ -363,6 +520,12 @@ def cmd_where(args: argparse.Namespace) -> int:
                     "archive": str(info.archive),
                     "archive_bytes": info.archive_bytes,
                     "usage_log": str(info.usage_log) if info.usage_log_bytes is not None else None,
+                    "readable_copies": {
+                        "on": info.copies_on,
+                        "folder": str(info.copies_folder),
+                        "files": info.copies_files,
+                    },
+                    "exports": {"folder": str(info.exports_folder), "files": info.exports_files},
                     "apps": [
                         {
                             "app": a.name,
@@ -386,6 +549,60 @@ def cmd_where(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_copies(args: argparse.Namespace) -> int:
+    from chatrecall import copies
+
+    folder = copies.folder_for(_db_path(args))
+    with _open(args) as archive:
+        conn = archive.conn
+        try:
+            if args.action == "on":
+                done = copies.turn_on(conn, folder)
+                _out(f"Readable copies are on: {_plural(done.total, 'chat')} in {folder}")
+                _out("  One Markdown file per chat, in a folder per app, updated whenever ChatRecall saves")
+                _out("  (every 5 seconds while Jan or LM Studio runs it, and on `chatrecall sync`).")
+                _out(
+                    "  Incognito chats are included: they're your files. The folder is kept out of Spotlight."
+                )
+                _out("  `chatrecall open` shows the folder; `chatrecall copies off` stops updating them.")
+            elif args.action == "off":
+                files = copies.count_files(folder)
+                if args.remove and files and not args.yes:
+                    if not sys.stdin.isatty():
+                        raise CommandError(
+                            "Removing the copies needs confirmation: run it in a terminal, or add --yes."
+                        )
+                    print(
+                        f"Delete the {files} readable {'copy' if files == 1 else 'copies'} ChatRecall wrote in {folder}?"
+                    )
+                    print(
+                        "Your archive keeps every chat; only these Markdown files go. Other files are left alone."
+                    )
+                    if input("Type yes to delete: ").strip().lower() != "yes":
+                        _out(
+                            "Nothing deleted; copies are still on."
+                            if copies.is_on(conn)
+                            else "Nothing deleted."
+                        )
+                        return 1
+                removed = copies.turn_off(conn, folder, remove=args.remove)
+                if args.remove:
+                    _out(f"Readable copies are off, and {_plural(removed, 'file')} removed.")
+                else:
+                    _out(
+                        f"Readable copies are off. The {_plural(files, 'file')} in {folder} stay as they are"
+                    )
+                    _out("  (no longer updated). `chatrecall copies off --remove` deletes them.")
+            else:  # status
+                on, files = copies.describe_state(conn, folder)
+                _out(f"Readable copies: {'on' if on else 'off'}; {_plural(files, 'file')} in {folder}")
+                if not on:
+                    _out("  `chatrecall copies on` keeps a Markdown file of every chat there.")
+        except OSError as e:
+            raise CommandError(f"Couldn't update the readable copies: {e}") from None
+    return 0
+
+
 def cmd_open(args: argparse.Namespace) -> int:
     from chatrecall import where
 
@@ -406,15 +623,15 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     enabled = tools.ALL_TOOLS
     if args.tools is not None:
         enabled = tuple(t.strip() for t in args.tools.split(",") if t.strip())
-        unknown = [t for t in enabled if t not in tools.ALL_TOOLS]
+        unknown = [t for t in enabled if t not in tools.KNOWN_TOOLS]
         if unknown:
             raise CommandError(
-                f"Unknown tool(s): {', '.join(unknown)}. Available: {', '.join(tools.ALL_TOOLS)}"
+                f"Unknown tool(s): {', '.join(unknown)}. Available: {', '.join(tools.KNOWN_TOOLS)}"
             )
     if args.interval < 1:
         raise CommandError("--interval must be at least 1 second.")
     db = _db_path(args)
-    usage_log = None if args.no_usage_log else db.parent / "logs" / "mcp-usage.jsonl"
+    usage_log = db.parent / "logs" / "mcp-usage.jsonl" if args.usage_log else None
     try:
         return server.run(
             db,
@@ -425,6 +642,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
             lmstudio_dir=args.lmstudio_dir,
             interval=args.interval,
             mirror_deletions=args.mirror_deletions,
+            trust_saves=args.trust_saves,
         )
     except DatabaseError as e:
         raise CommandError(str(e)) from None
@@ -532,22 +750,87 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status", help="show where the archive is and what's in it")
     p.set_defaults(func=cmd_status)
 
+    p = sub.add_parser(
+        "context",
+        help="a memory package on a topic, to paste into any chat",
+        description="Gather the most relevant parts of your saved chats on one topic, within a size budget, "
+        "to paste into a chat (useful with models that can't use ChatRecall's tools). Like the recall tools, "
+        "it leaves out lookup chats and chats in local incognito mode.",
+    )
+    p.add_argument("topic", nargs="+", help="the project or topic, as a few keywords")
+    p.add_argument(
+        "--budget",
+        type=int,
+        default=2000,
+        metavar="TOKENS",
+        help="maximum size in tokens (default 2000; 300 to 8000)",
+    )
+    p.add_argument("--app", choices=("jan", "lmstudio"), help="only chats from this app")
+    p.add_argument("--copy", action="store_true", help="put it on the clipboard instead of printing it")
+    p.set_defaults(func=cmd_context)
+
+    p = sub.add_parser("package", help="saved memory packages: save, list, show, export, approve, delete")
+    pkg_sub = p.add_subparsers(dest="action", required=True, metavar="ACTION")
+    q = pkg_sub.add_parser(
+        "save", help="build a package from your chats (or a file) and save it under a name"
+    )
+    q.add_argument("name", nargs="+", help="the package's name, e.g. garden script")
+    q.add_argument("--topic", help="what to gather from your chats (default: the name)")
+    q.add_argument(
+        "--budget", type=int, default=2000, metavar="TOKENS", help="size when built from chats (2000)"
+    )
+    q.add_argument("--from-file", metavar="PATH", help="save this text or Markdown file instead")
+    q.add_argument("--force", action="store_true", help="replace a package with the same name")
+    q = pkg_sub.add_parser("list", help="list saved packages")
+    q.add_argument("--json", action="store_true", help="output JSON")
+    q = pkg_sub.add_parser("show", help="print one package")
+    q.add_argument("name", nargs="+")
+    q = pkg_sub.add_parser("export", help="write a package as a Markdown file")
+    q.add_argument("name", nargs="+")
+    q.add_argument("--output", "-o", metavar="PATH", help="file, or existing folder (default: print it)")
+    q.add_argument("--force", action="store_true", help="overwrite an existing file")
+    q = pkg_sub.add_parser("approve", help="approve a package a model saved, so recall puts it first")
+    q.add_argument("name", nargs="+")
+    q = pkg_sub.add_parser("delete", help="permanently delete a package")
+    q.add_argument("name", nargs="+")
+    q.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    p.set_defaults(func=cmd_package)
+
     p = sub.add_parser("where", help="where your data is saved and where chats are read from")
     p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
     p.add_argument("--lmstudio-dir", metavar="PATH", help="LM Studio's home or conversations folder")
     p.add_argument("--json", action="store_true", help="output JSON")
     p.set_defaults(func=cmd_where)
 
+    p = sub.add_parser("copies", help="readable copies: a Markdown file of every chat, kept up to date")
+    p.add_argument("action", choices=("on", "off", "status"), nargs="?", default="status")
+    p.add_argument("--remove", action="store_true", help="with off: delete the copies ChatRecall wrote")
+    p.add_argument("--yes", action="store_true", help="with off --remove: don't ask for confirmation")
+    p.set_defaults(func=cmd_copies)
+
     p = sub.add_parser("open", help="open the data folder in Finder / Explorer / your file manager")
     p.set_defaults(func=cmd_open)
 
     p = sub.add_parser("mcp", help="run as an MCP server over stdio (started by a chat app)")
-    p.add_argument("--tools", metavar="NAMES", help="comma-separated tools to offer (default: all)")
     p.add_argument(
-        "--no-usage-log",
-        action="store_true",
-        help="don't log tool calls (the log holds only tool name, time, result count and query length)",
+        "--tools",
+        metavar="NAMES",
+        help="comma-separated tools to offer (default: the five read-only ones; name recall_save to allow saving)",
     )
+    p.add_argument(
+        "--usage-log",
+        action="store_true",
+        help="keep a usage log for troubleshooting: tool names, times and counts only, never what was"
+        " searched or found (off by default; capped at about 1 MB)",
+    )
+    p.add_argument(
+        "--trust-saves",
+        action="store_true",
+        help="with recall_save: allowing a save in the chat app's approval prompt counts as approving it"
+        " (don't combine with the app's 'always allow' if you want to review each save)",
+    )
+    # Before 0.1 the log was on by default and this turned it off; still accepted, now does nothing.
+    p.add_argument("--no-usage-log", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--no-sync", action="store_true", help="don't save new chats automatically; only answer")
     p.add_argument(
         "--interval", type=float, default=5.0, metavar="SECONDS", help="how often to check for new chats (5)"

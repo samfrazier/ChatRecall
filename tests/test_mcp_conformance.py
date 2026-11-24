@@ -57,6 +57,7 @@ def test_official_client(db, mode):
         "recall_search",
         "recall_list",
         "recall_conversation",
+        "recall_context",
         "recall_info",
     ]
     assert tools.tools[0].input_schema["required"] == ["query"]
