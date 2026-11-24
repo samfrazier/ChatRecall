@@ -201,3 +201,27 @@ automatically → ask Jan to recall something whenever you want.
   (`[[tool`, `tool(`, `tool:`, `"name": "tool"`, `<tool`, for the four recall tools; checked at query time, so already
   saved chats are covered). Plain mentions and user messages don't count. On the real archive it flagged exactly the one
   fake chat.
+- **Saved packages** (`packages.py`, schema v3 adds `key`, `topic`, `origin`, `approved_at` to `memory_items`): yours
+  (`chatrecall package save`) are trusted; a model's (`recall_save`, opt-in via `KNOWN_TOOLS` / `OPT_IN_TOOLS`) wait for
+  `chatrecall package approve`. `build_package` puts trusted saved packages first, then the chats, then unchecked ones
+  only if there's room, labeled "written by a model in <app>, not checked by the user". A package belongs to a topic when
+  the meaningful words of its name (or topic) and the topic asked about contain one another. `recall_save` can't change
+  the user's packages or delete anything; text is capped at ~2,000 tokens; an update resets approval. The app name comes
+  from the MCP `clientInfo` at connect (LM Studio reports `lmstudio-mcp-server-session`, shown as "LM Studio").
+- **Tried in Jan (2026-11-19):** asked to "load my plan, then save a summary", Jan-v3.5-4B made five recall calls, wrote
+  the summary into its reply and never called `recall_save`; asked directly afterwards, it saved it. Jan didn't prompt,
+  because "Always allow ChatRecall" (chosen in Phase 3) covers every tool of the server, new ones included; ChatRecall's
+  own approval (option B) is what still stands between a model's summary and the top of recall. `recall_save` is now
+  annotated `readOnlyHint: false`. `recall_list`, like search, names lookup chats in one line when originals exist (the
+  model had opened listed lookups first).
+- **Approval in the app:** the connect line of the usage log records the MCP client features each app announces (names
+  only). Jan 0.8.7 and LM Studio announce none, so no elicitation. `--trust-saves` makes the app's own per-call Allow dialog
+  the approval (`approved_in_app` in the package's metadata; approving later with the CLI replaces it). `recall_save`'s
+  description and result say which mode is on. Save wording: everyday phrases in the description, and when `recall_save`
+  is on, `recall_context` / `recall_conversation` results end with a reminder to call it if the user asked to save.
+- **Tried `--trust-saves` in Jan (2026-11-19):** "Remember that <a new detail>" was taken as a
+  recall (an imitated `[[recall_search:…]]` and "noted in memory"); "yes save it" then saved, approved in the app. The
+  saved text carried the imitated markup and a name with underscores (like `Garden_Party_2026`). Fixes: `recall.WORD` is letters and
+  digits only (underscores split words; schema v4 re-keys saved packages), `[[…]]` markup is stripped from a model's
+  saves, and the descriptions say that "remember that …" with new information means save (the search description says so
+  too when `recall_save` is on). With the tool off, the model claimed "I've saved the detail" anyway: docs say how to tell.

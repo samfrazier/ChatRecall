@@ -428,14 +428,16 @@ def test_search_adds_partial_matches_after_full_ones(archive):
     assert "beagle" in first and "Biscuit" in second
 
 
-def test_list_puts_original_chats_before_lookups(with_lookup):
+def test_list_names_lookups_in_one_line_when_originals_exist(with_lookup):
     text, _ = call(with_lookup, "recall_list", title="Riverton")
     lines = text.splitlines()
-    assert "listed last (prefer the originals)" in lines[0]
-    assert lines[2].startswith('Chat 3: "Riverton weather"')  # most recent original first
-    assert lines[3].startswith('Chat 1: "Riverton trip"')
-    assert lines[4].startswith('Chat 2: "Riverton Sunday"') and lines[4].endswith(
-        "; a lookup of earlier chats)"
+    assert lines[0].startswith("2 saved chats with 'Riverton' in the title, most recent first:")
+    assert lines[2].startswith('Chat 3: "Riverton weather"') and lines[3].startswith(
+        'Chat 1: "Riverton trip"'
+    )
+    assert "Riverton Sunday" not in text
+    assert text.endswith(
+        "Also 1 earlier lookup (chat 2), which only repeat other chats; the chats above are the originals."
     )
 
 
@@ -502,7 +504,21 @@ def test_usage_log_records_protocol_methods_without_content(filled, tmp_path):
     # Tool-list requests and notifications aren't logged: Jan sends dozens, and they say nothing useful.
     assert [r.get("method", r.get("tool")) for r in records] == ["initialize", "recall_search"]
     assert records[0]["client"] == "Jan 1" and records[0]["protocol"] == "2025-06-18"
+    assert records[0]["capabilities"] == []  # this test client announces none
     assert "bread" not in log_path.read_text()
+
+
+def test_usage_log_records_announced_features_by_name(tmp_path):
+    log_path = tmp_path / "usage.jsonl"
+    s = build_server(lambda: None, usage_log=UsageLog(log_path), clock=lambda: 1.0)
+    caps = {"elicitation": {"form": {}, "url": {}}, "roots": {"listChanged": True}, "sampling": {}}
+    s.handle(
+        req(
+            "initialize", {"protocolVersion": "2025-11-25", "capabilities": caps, "clientInfo": {"name": "X"}}
+        )
+    )
+    (record,) = [json.loads(line) for line in log_path.read_text().splitlines()]
+    assert record["capabilities"] == ["elicitation:form,url", "roots:listChanged", "sampling"]
 
 
 def test_usage_log_keeps_the_newest_lines_under_its_cap(tmp_path):

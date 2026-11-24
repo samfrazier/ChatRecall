@@ -82,6 +82,13 @@ that:
 > When I ask about my own plans, choices, ideas or anything I may have said before, search my saved
 > chats with recall_search before answering, instead of saying you don't know or offering to search.
 
+If you've turned on `recall_save` (see [Saved packages](#saved-packages)), add:
+
+> When I ask you to save or remember something, use recall_save.
+
+You don't need to name the tool when you ask: "save that", "remember this for later" or "make a note
+that…" are enough.
+
 ### Watch for made-up recalls
 
 Small models sometimes *pretend* to look something up: they write something like
@@ -93,6 +100,10 @@ don't trust it: ask again with "search my saved chats for …".
 ChatRecall recognizes these imitated calls when it saves the chat and treats the chat like a lookup, so
 the invented details aren't fed into later recalls or memory packages.
 
+The same goes for saving: a model may say "I've saved that" when nothing was saved, especially if
+`recall_save` isn't turned on for that chat. A real save shows up as a `recall_save` tool call (and,
+unless you chose "Always allow", Jan or LM Studio asks first); `chatrecall package list` shows it.
+
 ## The tools
 
 | Tool | What the model can do with it |
@@ -101,10 +112,13 @@ the invented details aren't fed into later recalls or memory packages.
 | `recall_list` | List saved chats, most recent first, optionally by title words |
 | `recall_conversation` | Read one saved chat in full, in parts if it's long |
 | `recall_context` | Gather background on one topic from several chats (a memory package), within a size budget |
+| `recall_save` | *Opt-in.* Save a short package the model wrote (e.g. a project summary), pending your approval |
 | `recall_info` | Say where your chats are saved, how much is saved per app, and when something was last saved |
 
-All five only read. To offer fewer tools, add `--tools` to the arguments, for example the two
-arguments `--tools` and `recall_search,recall_conversation`.
+All five only read. A sixth, `recall_save`, is off unless you turn it on (see
+[Saved packages](#saved-packages)). To offer fewer tools, add one argument such as
+`--tools=recall_search,recall_conversation`. Keep it in one box with the `=`: as two boxes, the list
+must come right after `--tools`, or ChatRecall won't start ("expected one argument").
 
 ## Options
 
@@ -114,6 +128,7 @@ Add these to the arguments after `mcp`, one per box:
 |---|---|
 | `--no-sync` | Don't save chats automatically; only answer the model's questions |
 | `--interval 10` | Check for new chats every 10 seconds instead of 5 |
+| `--trust-saves` | With `recall_save` on: allowing a save in the app's approval prompt counts as approving it |
 | `--mirror-deletions` | When you delete a chat in Jan or LM Studio, delete it from the archive too (default: keep it, marked as deleted in its app) |
 | `--jan-dir PATH` | Jan's data folder, if it isn't found automatically |
 | `--lmstudio-dir PATH` | LM Studio's home or conversations folder, if it isn't found automatically |
@@ -141,6 +156,59 @@ within a size budget, so a model can pick up where you left off.
 Packages follow the same rules as search: only your original chats (chats where you already looked
 something up, and chats in local incognito mode, are left out), each chat's best part first, and every
 matching message comes with its question or answer. The package says which matching chats didn't fit.
+
+## Saved packages
+
+A saved package is a named memory package you can reuse: your own notes on a project, or a snapshot of
+what your chats say about it. When a recall about its topic happens, **your** saved package comes first.
+
+```bash
+.venv/bin/chatrecall package save garden script              # build one from your chats and save it
+.venv/bin/chatrecall package save garden script --from-file notes.md   # or save your own notes
+.venv/bin/chatrecall package list                            # all saved packages
+.venv/bin/chatrecall package show garden script              # read one
+.venv/bin/chatrecall package export garden script -o ~/Desktop   # as a Markdown file
+.venv/bin/chatrecall package delete garden script            # permanently
+```
+
+### Letting a model save packages (`recall_save`, opt-in)
+
+With `recall_save` turned on, you can ask in a chat: "save a summary of what we decided about the garden
+script". The model writes the summary and saves it. Because a model can get things wrong:
+
+- It's **off** until you name it in `--tools`, e.g. the one argument
+  `--tools=recall_search,recall_list,recall_conversation,recall_context,recall_info,recall_save`
+  (paste it: autocorrect likes to change it).
+- Just ask in your own words: "save that", "remember this for later", "make a note that…". Small
+  models sometimes write the summary into their reply and stop there; if nothing was saved, say
+  "save it" again.
+- A model can't change or delete your packages, and its text is capped at about 2,000 tokens.
+
+**Approving what a model saves.** Pick one:
+
+- **In the app (recommended): add `--trust-saves`** to ChatRecall's arguments, and let Jan or LM Studio
+  ask before each tool call (don't choose "Always allow" for ChatRecall). Each save then pops up in the
+  app with the text; clicking **Allow** saves it as approved. One click, without leaving the chat.
+- **Without `--trust-saves`:** a model's package is labeled **"written by a model, not checked by the
+  user"** and only used **after** your original chats, until you approve it:
+
+  ```bash
+  .venv/bin/chatrecall package show garden script      # read what the model wrote
+  .venv/bin/chatrecall package approve garden script   # then it comes first, like yours
+  ```
+
+  `chatrecall package list` shows what's waiting for approval. If the model updates its package later,
+  the update needs approving again.
+
+"Always allow" for ChatRecall covers every ChatRecall tool, including ones you turn on later such as
+`recall_save`. Combined with `--trust-saves`, a model's summaries are trusted without anyone reading
+them first; they stay labeled "written by a model", and you can still `show` and `delete` them.
+**Jan remembers "Always allow" by the server's name.** Removing ChatRecall and adding it again under the
+same name keeps the old choice, so Jan still won't ask. To get the approval prompt back, add it under a
+new name, e.g. `ChatRecall Local`, and remove the old entry.
+
+Jan 0.8.7 and LM Studio can't show ChatRecall's own approval question (MCP "elicitation"), which is why
+approval goes through their Allow dialog.
 
 ## Local incognito mode
 

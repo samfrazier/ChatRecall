@@ -41,6 +41,17 @@ def instructions(enabled: Sequence[str]) -> str:
 USAGE_LOG_MAX_BYTES = 1_000_000
 
 
+def app_label(client: dict[str, Any]) -> str | None:
+    """A readable name for the app that connected, from its MCP clientInfo."""
+    name = str(client.get("name") or "").strip()
+    if not name:
+        return None
+    if "lmstudio" in name.lower().replace(" ", "").replace("-", ""):
+        return "LM Studio"  # it reports e.g. "lmstudio-mcp-server-session 1.0.0"
+    version = str(client.get("version") or "").strip()
+    return f"{name} {version}".strip()
+
+
 class UsageLog:
     """Appends one JSON line per tool call or connection: names, times and counts only.
 
@@ -86,6 +97,7 @@ def build_server(
     now_ms: Callable[[], int] | None = None,
     db_path: Path | None = None,
     app_overrides: dict[str, Any] | None = None,
+    trust_saves: bool = False,
 ) -> Server:
     usage_log = usage_log or UsageLog(None)
 
@@ -120,10 +132,12 @@ def build_server(
         "enabled": tuple(enabled),
         "db_path": db_path,
         "app_overrides": app_overrides or {},
+        "trust_saves": trust_saves,
     }
     if now_ms is not None:
         ctx_args["now_ms"] = now_ms
-    selected = tools.build_tools(tools.Context(**ctx_args), wrap)
+    ctx = tools.Context(**ctx_args)
+    selected = tools.build_tools(ctx, wrap)
 
     def on_message(method: str, params: dict[str, Any]) -> None:
         """Record connections: which app connected, and with which protocol version. Tool calls are logged
@@ -135,6 +149,14 @@ def build_server(
             client = params.get("clientInfo") if isinstance(params.get("clientInfo"), dict) else {}
             record["client"] = f"{client.get('name', '?')} {client.get('version', '')}".strip()
             record["protocol"] = params.get("protocolVersion")
+            ctx.session["client"] = app_label(client)  # for recall_save: "written by a model in Jan 0.8.7"
+            # Which MCP features the app supports (names only), e.g. whether it can show the user a
+            # question from ChatRecall directly ("elicitation"), for an in-app approval step.
+            caps = params.get("capabilities") if isinstance(params.get("capabilities"), dict) else {}
+            record["capabilities"] = sorted(
+                f"{k}:{','.join(sorted(v))}" if isinstance(v, dict) and v else str(k) for k, v in caps.items()
+            )
+            ctx.session["capabilities"] = caps
         usage_log.write(record)
 
     return Server(
@@ -225,6 +247,7 @@ def run(
     lmstudio_dir: str | Path | None = None,
     interval: float = DEFAULT_INTERVAL,
     mirror_deletions: bool = False,
+    trust_saves: bool = False,
 ) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="chatrecall: %(message)s")
     conn = open_database(db_path)  # also creates the database before the saver opens it
@@ -242,6 +265,7 @@ def run(
             usage_log=UsageLog(usage_log_path),
             db_path=Path(db_path),
             app_overrides={"jan": jan_dir, "lmstudio": lmstudio_dir},
+            trust_saves=trust_saves,
         )
         if saver is not None:
             saver.start()

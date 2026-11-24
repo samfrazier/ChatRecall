@@ -17,7 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from chatrecall.context import DEFAULT_BUDGET, MAX_BUDGET, MIN_BUDGET, build_package
+from chatrecall import packages
+from chatrecall.context import DEFAULT_BUDGET, MAX_BUDGET, MIN_BUDGET, build_package, tokens
 from chatrecall.core import Archive, SearchHit, StoredConversation, is_incognito
 from chatrecall.core.search import build_match_query
 from chatrecall.export import app_name
@@ -34,7 +35,11 @@ READ_DEFAULT_MESSAGES, READ_MAX_MESSAGES = 40, 200
 # Messages this recent are skipped by search: they're the question being asked right now.
 RECENT_MS = 120_000
 
+# Offered unless --tools says otherwise. All of them only read.
 ALL_TOOLS = ("recall_search", "recall_list", "recall_conversation", "recall_context", "recall_info")
+# Tools that change something: only offered when named in --tools.
+OPT_IN_TOOLS = ("recall_save",)
+KNOWN_TOOLS = ALL_TOOLS + OPT_IN_TOOLS
 _WORD = WORD
 
 
@@ -60,6 +65,8 @@ class Context:
     max_chars: int = DEFAULT_MAX_CHARS
     db_path: Path | None = None  # for recall_info
     app_overrides: Mapping[str, Any] = field(default_factory=dict)  # --jan-dir / --lmstudio-dir
+    session: dict[str, Any] = field(default_factory=dict)  # e.g. "client": the app that connected
+    trust_saves: bool = False  # --trust-saves: allowing recall_save in the app's prompt is the approval
 
     def has(self, tool: str) -> bool:
         return tool in self.enabled
@@ -144,6 +151,11 @@ def search_description(ctx: Context) -> str:
     )
     if ctx.has("recall_context"):
         then += " To pick up a whole project or topic, recall_context gathers more background in one go."
+    if ctx.has("recall_save"):
+        then += (
+            " But when the user gives you NEW information to keep ('remember that the party is on Saturday'), "
+            "that's not a search: save it with recall_save."
+        )
     return (
         "Search the user's saved chat history: all their past conversations in the Jan app and LM Studio. "
         "Use it whenever the user refers to anything from before this conversation, for example "
@@ -292,7 +304,12 @@ def recall_list(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
         hint = " Try fewer title words, or recall_search to search inside chats." if title else ""
         return f"No saved chats{scope}{named}.{hint}"
     lookups = lookup_chat_ids(conn, {s.conversation.id for s in summaries})
-    summaries = _originals_first(summaries, lambda s: s.conversation.id, lookups)
+    collapsed: list[int] = []
+    if any(s.conversation.id not in lookups for s in summaries):
+        # As in search: when original chats exist, lookups are only named, not listed (in testing a model
+        # still opened listed lookups first, labels or not).
+        collapsed = [s.conversation.id for s in summaries if s.conversation.id in lookups]
+        summaries = [s for s in summaries if s.conversation.id not in lookups]
     lines = []
     for s in summaries[:limit]:
         c = s.conversation
@@ -308,9 +325,17 @@ def recall_list(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
     count = f"{total} saved chat{'s' if total != 1 else ''}{scope}{named}"
     more = f"; showing the first {shown}" if shown < total else ""
     order = "most recent first"
-    if lookups & {s.conversation.id for s in summaries[:shown]}:
-        order += f", with chats that were {LOOKUP_LABEL} listed last (prefer the originals)"
-    return f"{count}{more}, {order}:\n\n{text}"
+    footer = ""
+    if collapsed:
+        ids = ", ".join(map(str, collapsed[:8])) + (", …" if len(collapsed) > 8 else "")
+        n = len(collapsed)
+        footer = (
+            f"\n\nAlso {n} earlier lookup{'s' if n != 1 else ''} (chat {ids}), which only repeat other chats;"
+            " the chats above are the originals."
+        )
+    elif lookups:
+        order += f"; all of them are {LOOKUP_LABEL}s"
+    return f"{count}{more}, {order}:\n\n{text}{footer}"
 
 
 # ----------------------------------------------------------------------------------- recall_conversation
@@ -420,7 +445,7 @@ def recall_conversation(ctx: Context, args: dict[str, Any], stats: CallStats) ->
         footer = "\n\n(The end of that message was too long to show.)"
     else:
         footer = "\n\n(End of chat.)"
-    return f"{header}{shown}\n\n" + "\n\n".join(blocks) + footer
+    return f"{header}{shown}\n\n" + "\n\n".join(blocks) + footer + save_reminder(ctx, "\n\n")
 
 
 # --------------------------------------------------------------------------------------- recall_context
@@ -470,8 +495,12 @@ def recall_context(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
     if pkg.empty:
         return pkg.text
     if ctx.has("recall_conversation"):
-        return pkg.text + "\nTo read one of these chats in full, call recall_conversation with its chat ID.\n"
-    return pkg.text
+        return (
+            pkg.text
+            + "\nTo read one of these chats in full, call recall_conversation with its chat ID.\n"
+            + save_reminder(ctx)
+        )
+    return pkg.text + save_reminder(ctx)
 
 
 # ------------------------------------------------------------------------------------------ recall_info
@@ -498,6 +527,99 @@ def recall_info(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
     return where.as_text(info)
 
 
+# ------------------------------------------------------------------------------------------ recall_save
+def save_reminder(ctx: Context, sep: str = "\n") -> str:
+    """Appended to results that load background, when recall_save is on. In testing, a model asked to
+    'load my plan, then save a summary' wrote the summary into its reply and stopped; this is the moment
+    to remind it."""
+    if not ctx.has("recall_save"):
+        return ""
+    return (
+        f"{sep}If the user asked you to save or remember something, call recall_save now with your summary."
+    )
+
+
+def save_description(ctx: Context) -> str:
+    return (
+        "Save a short note or memory package you wrote, so it can be brought back in later chats: e.g. a "
+        "summary of a project's decisions, open questions and next steps, or a single fact ('my sister's "
+        "birthday is June 5'). Use it ONLY when the user asks you to keep something, in any words: 'save "
+        "this', 'save that', 'remember this', 'remember that…', 'don't forget that…', 'keep a note of…', "
+        "'make a note', 'store this for later'. 'Remember that …' followed by new information means: save it "
+        "(don't search for it). Writing the summary in your reply does NOT save it: "
+        "to save, you must call this tool with the text. Write the text yourself, from this conversation and "
+        "what you looked up; include only what was actually said or decided, never guesses, and no tool-call "
+        "or citation markup. Give it a short "
+        "name for the topic (e.g. 'garden watering script'). "
+        + (
+            "The user approves the save in the app's approval prompt."
+            if ctx.trust_saves
+            else "The user is asked to approve the save, and until they also approve it with ChatRecall, it's "
+            "marked as written by a model and not checked."
+        )
+    )
+
+
+SAVE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "name": {
+            "type": "string",
+            "description": "A short name for the topic, e.g. 'garden watering script'.",
+        },
+        "text": {
+            "type": "string",
+            "description": f"The package: plain text or Markdown, at most about {packages.MODEL_MAX_TOKENS} tokens.",
+        },
+        "sources": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": "Chat IDs it's based on, if you looked any up (e.g. [12, 15]).",
+        },
+    },
+    "required": ["name", "text"],
+    "additionalProperties": False,
+}
+
+
+def recall_save(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
+    name, text = args.get("name"), args.get("text")
+    if not isinstance(text, str):
+        raise ToolError("`text` is required: the package you wrote, as text.")
+    raw = args.get("sources") or []
+    sources = (
+        [int(x) for x in raw if isinstance(x, int | float) and not isinstance(x, bool)]
+        if isinstance(raw, list)
+        else []
+    )
+    stats.query_chars = len(name) if isinstance(name, str) else 0
+    try:
+        saved, updated = packages.save_model(
+            ctx.conn_factory(),
+            name,
+            text,
+            saved_by=ctx.session.get("client"),
+            sources=sources,
+            approved_in_app=ctx.trust_saves,
+        )
+    except packages.PackageError as e:
+        raise ToolError(str(e)) from None
+    stats.results = 1
+    verb = "Updated" if updated else "Saved"
+    if saved.trusted:
+        return (
+            f'{verb} the package "{saved.name}" (about {tokens(saved.body)} tokens). It\'s marked as written by a '
+            "model and was approved when the user allowed the save, so recall will use it for this topic. "
+            "Tell the user it was saved."
+        )
+    return (
+        f'{verb} the package "{saved.name}" (about {tokens(saved.body)} tokens). It\'s marked as written by a model '
+        "and not checked: until the user approves it (they can review it with `chatrecall package show "
+        f'"{saved.name}"` and approve it with `chatrecall package approve "{saved.name}"`), recall uses it only '
+        "after their original chats. Tell the user it was saved and that they can approve it."
+    )
+
+
 # ---------------------------------------------------------------------------------------------- registry
 def build_tools(
     ctx: Context, wrap: Callable[[str, ToolHandler], Callable[[dict[str, Any]], str]]
@@ -512,6 +634,7 @@ def build_tools(
             recall_context,
         ),
         "recall_info": ("Where your chats are saved", info_description, INFO_SCHEMA, recall_info),
+        "recall_save": ("Save a memory package", save_description, SAVE_SCHEMA, recall_save),
         "recall_conversation": (
             "Read a saved chat",
             conversation_description,
@@ -520,7 +643,7 @@ def build_tools(
         ),
     }
     tools = []
-    for name in ALL_TOOLS:
+    for name in KNOWN_TOOLS:
         if not ctx.has(name):
             continue
         title, describe, schema, fn = specs[name]
@@ -531,7 +654,12 @@ def build_tools(
                 description=describe(ctx),
                 input_schema=schema,
                 handler=wrap(name, lambda args, stats, fn=fn: fn(ctx, args, stats)),
-                annotations={"readOnlyHint": True, "openWorldHint": False},
+                # recall_save writes (it adds a package); every other tool only reads.
+                annotations={
+                    "readOnlyHint": name not in OPT_IN_TOOLS,
+                    "destructiveHint": False,
+                    "openWorldHint": False,
+                },
             )
         )
     return tools

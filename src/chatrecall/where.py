@@ -40,6 +40,8 @@ class DataInfo:
     usage_log: Path
     usage_log_bytes: int | None  # None: no usage log yet (or turned off)
     apps: list[AppInfo] = field(default_factory=list)
+    packages: int = 0  # saved memory packages
+    packages_unchecked: int = 0  # of which written by a model and not approved yet
 
     @property
     def chats(self) -> int:
@@ -73,6 +75,9 @@ def describe(
         )
         counts = {r[0]: (r[1], r[2] or 0, r[3] or 0, r[4] or 0) for r in rows}
         runs = Archive(conn).last_sync_runs()
+        info.packages, info.packages_unchecked = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(approved_at IS NULL), 0) FROM memory_items"
+        ).fetchone()
     for found in apps.locate(overrides):
         chats, deleted, messages, incognito = counts.get(found.app.name, (0, 0, 0, 0))
         run = runs.get(found.app.name)
@@ -113,6 +118,13 @@ def as_text(info: DataInfo) -> str:
         )
     else:
         lines.append("  Usage log: off (it's only kept when ChatRecall runs with --usage-log)")
+    if info.packages:
+        waiting = (
+            f", {info.packages_unchecked} written by a model and not approved yet"
+            if info.packages_unchecked
+            else ""
+        )
+        lines.append(f"  Saved memory packages: {info.packages}{waiting} (in the archive file)")
     lines += ["", "ChatRecall reads (never changes) your chats from:"]
     for a in info.apps:
         if a.reads_from is None:

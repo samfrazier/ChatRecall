@@ -8,6 +8,7 @@
     chatrecall status                where the archive is and what's in it
     chatrecall delete ID             permanently delete one chat from the archive
     chatrecall context TOPIC         a memory package to paste into any chat (--copy: to the clipboard)
+    chatrecall package save NAME     save a memory package (also: list, show, export, approve, delete)
     chatrecall where                 where your data is saved and where chats are read from
     chatrecall open                  open the data folder in Finder / Explorer / your file manager
     chatrecall mcp                   run as an MCP server (started by a chat app, not by hand)
@@ -380,6 +381,114 @@ def cmd_context(args: argparse.Namespace) -> int:
     return 0
 
 
+def _package_line(p) -> str:
+    from chatrecall.context import tokens
+
+    status = "yours" if p.origin == "user" else ("model, approved" if p.trusted else "model, NOT CHECKED")
+    return f"{p.name}  ({status}; about {tokens(p.body)} tokens; updated {_local(p.updated_at)})"
+
+
+def cmd_package(args: argparse.Namespace) -> int:
+    from chatrecall import context, packages
+
+    with _open(args) as archive:
+        conn = archive.conn
+        try:
+            if args.action == "save":
+                name = " ".join(args.name)
+                if args.from_file:
+                    path = Path(args.from_file).expanduser()
+                    try:
+                        body, sources = path.read_text(encoding="utf-8"), []
+                    except (OSError, UnicodeDecodeError) as e:
+                        raise CommandError(f"Couldn't read {path}: {e}") from None
+                    topic = args.topic or name
+                else:
+                    topic = args.topic or name
+                    built = context.build_package(conn, topic, budget=args.budget, include_saved=False)
+                    if built.empty:
+                        raise CommandError(built.text)
+                    body, sources = built.text, built.chats
+                saved = packages.save_user(conn, name, body, topic=topic, sources=sources, replace=args.force)
+                _out(f"Saved {_package_line(saved)}")
+                _out(f'It comes first whenever a recall about "{topic}" happens.')
+            elif args.action == "list":
+                rows = packages.all_packages(conn)
+                if args.json:
+                    _out(json.dumps([packages.as_dict(p) for p in rows], indent=2))
+                elif not rows:
+                    _out("No saved packages. Save one with `chatrecall package save NAME`.")
+                else:
+                    for p in rows:
+                        _out(_package_line(p))
+                    waiting = sum(1 for p in rows if not p.trusted)
+                    if waiting:
+                        _out(
+                            f"\n{waiting} written by a model and not checked yet: review with `chatrecall package show"
+                            " NAME`, then `chatrecall package approve NAME` (or `delete`)."
+                        )
+            elif args.action == "show":
+                p = _get_package(conn, args.name)
+                _out(f"{p.name}: {p.label()}")
+                if p.topic and not normalize_eq(p.topic, p.name):
+                    _out(f"Topic: {p.topic}")
+                if p.sources:
+                    _out("From chats: " + ", ".join(map(str, p.sources)))
+                _out()
+                _out(p.body.rstrip())
+            elif args.action == "export":
+                p = _get_package(conn, args.name)
+                text = f"# {p.name}\n\n_{p.label()}_\n\n{p.body.rstrip()}\n"
+                if not args.output:
+                    _out(text.rstrip())
+                    return 0
+                out = Path(args.output).expanduser()
+                if out.is_dir():
+                    out = out / (("-".join(p.key.split()) or "package") + ".md")
+                if out.exists() and not args.force:
+                    raise CommandError(f"{out} already exists. Use --force to overwrite it.")
+                out.write_text(text, encoding="utf-8")
+                _out(f"Wrote {out}")
+            elif args.action == "approve":
+                p = packages.approve(conn, " ".join(args.name))
+                _out(f"Approved {_package_line(p)}")
+                _out("It now comes first whenever a recall about its topic happens.")
+            elif args.action == "delete":
+                p = _get_package(conn, args.name)
+                if not args.yes:
+                    if not sys.stdin.isatty():
+                        raise CommandError("Deleting needs confirmation: run it in a terminal, or add --yes.")
+                    if (
+                        input(f"Permanently delete the package {p.name!r}? Type yes to delete: ")
+                        .strip()
+                        .lower()
+                        != "yes"
+                    ):
+                        _out("Nothing deleted.")
+                        return 1
+                packages.delete(conn, p.key)
+                _out(f"Deleted the package {p.name!r}.")
+        except packages.PackageError as e:
+            raise CommandError(str(e)) from None
+    return 0
+
+
+def normalize_eq(a: str, b: str) -> bool:
+    from chatrecall.packages import normalize
+
+    return normalize(a) == normalize(b)
+
+
+def _get_package(conn, name_parts):
+    from chatrecall import packages
+
+    ref = " ".join(name_parts)
+    p = packages.get(conn, ref)
+    if p is None:
+        raise CommandError(f"No saved package matches {ref!r}. Run `chatrecall package list` to see them.")
+    return p
+
+
 def cmd_where(args: argparse.Namespace) -> int:
     from chatrecall import where
 
@@ -440,10 +549,10 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     enabled = tools.ALL_TOOLS
     if args.tools is not None:
         enabled = tuple(t.strip() for t in args.tools.split(",") if t.strip())
-        unknown = [t for t in enabled if t not in tools.ALL_TOOLS]
+        unknown = [t for t in enabled if t not in tools.KNOWN_TOOLS]
         if unknown:
             raise CommandError(
-                f"Unknown tool(s): {', '.join(unknown)}. Available: {', '.join(tools.ALL_TOOLS)}"
+                f"Unknown tool(s): {', '.join(unknown)}. Available: {', '.join(tools.KNOWN_TOOLS)}"
             )
     if args.interval < 1:
         raise CommandError("--interval must be at least 1 second.")
@@ -459,6 +568,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
             lmstudio_dir=args.lmstudio_dir,
             interval=args.interval,
             mirror_deletions=args.mirror_deletions,
+            trust_saves=args.trust_saves,
         )
     except DatabaseError as e:
         raise CommandError(str(e)) from None
@@ -585,6 +695,33 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--copy", action="store_true", help="put it on the clipboard instead of printing it")
     p.set_defaults(func=cmd_context)
 
+    p = sub.add_parser("package", help="saved memory packages: save, list, show, export, approve, delete")
+    pkg_sub = p.add_subparsers(dest="action", required=True, metavar="ACTION")
+    q = pkg_sub.add_parser(
+        "save", help="build a package from your chats (or a file) and save it under a name"
+    )
+    q.add_argument("name", nargs="+", help="the package's name, e.g. garden script")
+    q.add_argument("--topic", help="what to gather from your chats (default: the name)")
+    q.add_argument(
+        "--budget", type=int, default=2000, metavar="TOKENS", help="size when built from chats (2000)"
+    )
+    q.add_argument("--from-file", metavar="PATH", help="save this text or Markdown file instead")
+    q.add_argument("--force", action="store_true", help="replace a package with the same name")
+    q = pkg_sub.add_parser("list", help="list saved packages")
+    q.add_argument("--json", action="store_true", help="output JSON")
+    q = pkg_sub.add_parser("show", help="print one package")
+    q.add_argument("name", nargs="+")
+    q = pkg_sub.add_parser("export", help="write a package as a Markdown file")
+    q.add_argument("name", nargs="+")
+    q.add_argument("--output", "-o", metavar="PATH", help="file, or existing folder (default: print it)")
+    q.add_argument("--force", action="store_true", help="overwrite an existing file")
+    q = pkg_sub.add_parser("approve", help="approve a package a model saved, so recall puts it first")
+    q.add_argument("name", nargs="+")
+    q = pkg_sub.add_parser("delete", help="permanently delete a package")
+    q.add_argument("name", nargs="+")
+    q.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    p.set_defaults(func=cmd_package)
+
     p = sub.add_parser("where", help="where your data is saved and where chats are read from")
     p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
     p.add_argument("--lmstudio-dir", metavar="PATH", help="LM Studio's home or conversations folder")
@@ -595,12 +732,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_open)
 
     p = sub.add_parser("mcp", help="run as an MCP server over stdio (started by a chat app)")
-    p.add_argument("--tools", metavar="NAMES", help="comma-separated tools to offer (default: all)")
+    p.add_argument(
+        "--tools",
+        metavar="NAMES",
+        help="comma-separated tools to offer (default: the five read-only ones; name recall_save to allow saving)",
+    )
     p.add_argument(
         "--usage-log",
         action="store_true",
         help="keep a usage log for troubleshooting: tool names, times and counts only, never what was"
         " searched or found (off by default; capped at about 1 MB)",
+    )
+    p.add_argument(
+        "--trust-saves",
+        action="store_true",
+        help="with recall_save: allowing a save in the chat app's approval prompt counts as approving it"
+        " (don't combine with the app's 'always allow' if you want to review each save)",
     )
     # Before 0.1 the log was on by default and this turned it off; still accepted, now does nothing.
     p.add_argument("--no-usage-log", action="store_true", help=argparse.SUPPRESS)

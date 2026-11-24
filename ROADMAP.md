@@ -156,8 +156,17 @@ Agreed 2026-11-20:
 - Asking `recall_conversation` for an incognito chat says it's incognito, without content
 - Readable copies include incognito chats: they're the user's own files; incognito only hides chats from the model
 - No new dependencies: the clipboard uses each OS's own command
+- Saved packages (agreed 2026-11-20, option B): a package **you** save (`chatrecall package save`) comes first in
+  `recall_context` for its topic. A package a **model** saves with `recall_save` is labeled "saved by a model, not checked
+  by you" and only comes back after the original chats, until you approve it (`chatrecall package approve NAME`); then it
+  comes first too. `recall_save` can't overwrite your packages or delete anything, its text is capped at ~2,000 tokens,
+  and updating a model package needs approving again
+- Approving in the app (agreed 2026-11-20): neither Jan 0.8.7 nor LM Studio announces any MCP client features (checked
+  via the connect log), so ChatRecall can't ask the user directly (elicitation). Instead, `--trust-saves` makes the app's
+  own Allow dialog the approval: allowed saves are stored approved, labeled "allowed by the user in the app when saved".
+  Without it, `chatrecall package approve` as above; later, an approve button in the optional GUI
 
-**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped). Step B done: `recall_context` and `chatrecall context [--copy]`.
+**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped). Step B done: `recall_context` and `chatrecall context [--copy]`. Step C done: saved packages (`chatrecall package …`) and the opt-in `recall_save` (option B: a model's packages wait for approval).
 
 **Done when:** a package for a multi-chat project fits its budget, and pasting it into a fresh chat lets the model continue the work.
 

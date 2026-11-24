@@ -42,10 +42,11 @@ class Package:
     messages: int = 0  # messages included (whole or cut)
     left_out: list[int] = field(default_factory=list)  # matching chats that didn't fit
     lookups_left_out: int = 0
+    saved: list[str] = field(default_factory=list)  # saved packages included, by name
 
     @property
     def empty(self) -> bool:
-        return not self.chats
+        return not self.chats and not self.saved
 
 
 def _date(ms: int | None) -> str | None:
@@ -69,8 +70,15 @@ def build_package(
     budget: int = DEFAULT_BUDGET,
     app: str | None = None,
     created_before: int | None = None,
+    include_saved: bool = True,
 ) -> Package:
-    """Assemble a package for ``topic`` that fits ``budget`` tokens (clamped to MIN..MAX_BUDGET)."""
+    """Assemble a package for ``topic`` that fits ``budget`` tokens (clamped to MIN..MAX_BUDGET).
+
+    Saved packages about the topic come in too: trusted ones (the user's, or approved) first, then the
+    chats, then a model's unchecked packages at the end if there's room, labeled as such.
+    """
+    from chatrecall import packages  # (packages imports this module)
+
     budget = max(MIN_BUDGET, min(int(budget), MAX_BUDGET))
     r = rank(conn, topic, limit=80, app=app, created_before=created_before, originals_only=True)
     pkg = Package(topic=topic, budget=budget, text="", lookups_left_out=len(r.collapsed))
@@ -85,6 +93,27 @@ def build_package(
     chosen: dict[int, dict[int, str | None]] = {}  # chat -> {message index: text (None = whole)}
     order: list[int] = []  # chats in the order they were first included
     used = tokens(header) + 40  # room for the footer
+    saved = packages.for_topic(conn, topic) if include_saved else []
+    trusted = [p for p in saved if p.trusted]
+    unchecked = [p for p in saved if not p.trusted]
+    saved_parts: list[str] = []  # trusted packages, shown before the chats
+    late_parts: list[str] = []  # unchecked model packages, shown after the chats
+
+    def saved_section(p, room: int) -> str | None:
+        heading = f'## Saved package: "{p.name}" ({p.label()})'
+        text = f"{heading}\n\n{p.body.strip()}"
+        if tokens(text) + 2 <= room:
+            return text
+        if room - tokens(heading) >= _MIN_CUT:
+            return f"{heading}\n\n{p.body.strip()[: max((room - tokens(heading)) * 4 - 60, 0)].rstrip()} …(cut to fit the budget)"
+        return None
+
+    for p in trusted:  # the user's own background on this topic goes first
+        section = saved_section(p, budget - used)
+        if section:
+            saved_parts.append(section)
+            pkg.saved.append(p.name)
+            used += tokens(section) + 2
     matched: list[int] = []  # every chat with a match, in rank order
     skipped: list[tuple[int, list[int]]] = []  # pieces that didn't fit whole, best first
 
@@ -148,15 +177,22 @@ def build_package(
             break
         break
 
+    for p in unchecked:  # a model's unchecked packages: only after the chats, and only if there's room
+        section = saved_section(p, budget - used)
+        if section:
+            late_parts.append(section)
+            pkg.saved.append(p.name)
+            used += tokens(section) + 2
+
     pkg.left_out = [c for c in matched if c not in chosen]
-    if not order:
+    if not order and not pkg.saved:
         pkg.text = f'No saved chats match "{topic}". Try other keywords or fewer words.'
         if pkg.lookups_left_out:
             pkg.text += " (Only earlier lookups matched, and packages leave those out.)"
         pkg.tokens = tokens(pkg.text)
         return pkg
 
-    parts = [header]
+    parts = [header, *saved_parts]
     for cid in order:
         chat = msgs[cid]
         lines = [_chat_heading(convs[cid])]
@@ -168,6 +204,7 @@ def build_package(
             last = i
         parts.append("\n\n".join(lines))
         pkg.messages += len(chosen[cid])
+    parts += late_parts
     notes = []
     if pkg.left_out:
         ids = ", ".join(map(str, pkg.left_out[:8])) + (", …" if len(pkg.left_out) > 8 else "")

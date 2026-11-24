@@ -32,7 +32,8 @@ _STOPWORD_TEXT = """a about after again all also am an and any are as at be been
     yours chat chats conversation conversations talk talked discuss discussed said say remember recall
     earlier previous before last time"""
 STOPWORDS = frozenset(_STOPWORD_TEXT.split())
-WORD = re.compile(r"\w+", re.UNICODE)
+# Letters and digits only: "Garden_Party" and "garden-party" are two words, as people read them.
+WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def meaningful_words(text: str) -> list[str]:
@@ -43,6 +44,17 @@ def meaningful_words(text: str) -> list[str]:
 # in Jan: "[[recall_search:query=...]]", followed by invented details presented as memory). A chat with
 # such a reply is treated like a lookup chat, so its made-up "recall" never feeds later recalls.
 _IMITATION_PATTERNS = ("[[{t}", "{t}(", "{t}:", '"name": "{t}"', "<{t}")
+
+
+# Markup small models put into text: imitated tool calls and made-up citations, e.g.
+# "[[recall_search:query=...]]" or "[[cite:https://...]]".
+MARKUP = re.compile(r"\[\[[^\[\]\n]{0,300}\]\]")
+
+
+def strip_markup(text: str) -> tuple[str, int]:
+    """Remove [[...]] markup. Returns the cleaned text and how many pieces were removed."""
+    cleaned, n = MARKUP.subn("", text)
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip(), n
 
 
 def _imitation_sql() -> tuple[str, list[str]]:
