@@ -9,6 +9,7 @@
     chatrecall delete ID             permanently delete one chat from the archive
     chatrecall context TOPIC         a memory package to paste into any chat (--copy: to the clipboard)
     chatrecall package save NAME     save a memory package (also: list, show, export, approve, delete)
+    chatrecall copies on             keep a readable Markdown copy of every chat (off: stop; status)
     chatrecall where                 where your data is saved and where chats are read from
     chatrecall open                  open the data folder in Finder / Explorer / your file manager
     chatrecall mcp                   run as an MCP server (started by a chat app, not by hand)
@@ -132,7 +133,19 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     _out(f"  Skipped {_short(t.source_id)}: {t.reason}. It will be retried on the next sync.")
             if report.deletion_guard:
                 _out(f"  {label}'s chat folder is missing or empty, so no chats were marked as deleted.")
+        _refresh_copies(archive, args, verbose=True)
         return 0
+
+
+def _refresh_copies(archive: Archive, args: argparse.Namespace, *, verbose: bool = False) -> None:
+    from chatrecall import copies
+
+    try:
+        done = copies.refresh(archive.conn, copies.folder_for(_db_path(args)))
+    except OSError as e:
+        raise CommandError(f"Couldn't update the readable copies: {e}") from None
+    if verbose and (done.written or done.removed):
+        _out(f"Readable copies: {done.written} written, {done.removed} removed")
 
 
 def cmd_list(args: argparse.Namespace) -> int:
@@ -244,6 +257,7 @@ def cmd_delete(args: argparse.Namespace) -> int:
                 _out("Nothing deleted.")
                 return 1
         archive.delete_conversation(conv.id)
+        _refresh_copies(archive, args)  # its readable copy goes too
         archive.erase_leftovers()
         _out(f"Deleted {what}.")
         return 0
@@ -506,6 +520,12 @@ def cmd_where(args: argparse.Namespace) -> int:
                     "archive": str(info.archive),
                     "archive_bytes": info.archive_bytes,
                     "usage_log": str(info.usage_log) if info.usage_log_bytes is not None else None,
+                    "readable_copies": {
+                        "on": info.copies_on,
+                        "folder": str(info.copies_folder),
+                        "files": info.copies_files,
+                    },
+                    "exports": {"folder": str(info.exports_folder), "files": info.exports_files},
                     "apps": [
                         {
                             "app": a.name,
@@ -526,6 +546,60 @@ def cmd_where(args: argparse.Namespace) -> int:
     _out(where.as_text(info))
     if not path.exists():
         _out("\n(The archive file doesn't exist yet: run `chatrecall sync`.)")
+    return 0
+
+
+def cmd_copies(args: argparse.Namespace) -> int:
+    from chatrecall import copies
+
+    folder = copies.folder_for(_db_path(args))
+    with _open(args) as archive:
+        conn = archive.conn
+        try:
+            if args.action == "on":
+                done = copies.turn_on(conn, folder)
+                _out(f"Readable copies are on: {_plural(done.total, 'chat')} in {folder}")
+                _out("  One Markdown file per chat, in a folder per app, updated whenever ChatRecall saves")
+                _out("  (every 5 seconds while Jan or LM Studio runs it, and on `chatrecall sync`).")
+                _out(
+                    "  Incognito chats are included: they're your files. The folder is kept out of Spotlight."
+                )
+                _out("  `chatrecall open` shows the folder; `chatrecall copies off` stops updating them.")
+            elif args.action == "off":
+                files = copies.count_files(folder)
+                if args.remove and files and not args.yes:
+                    if not sys.stdin.isatty():
+                        raise CommandError(
+                            "Removing the copies needs confirmation: run it in a terminal, or add --yes."
+                        )
+                    print(
+                        f"Delete the {files} readable {'copy' if files == 1 else 'copies'} ChatRecall wrote in {folder}?"
+                    )
+                    print(
+                        "Your archive keeps every chat; only these Markdown files go. Other files are left alone."
+                    )
+                    if input("Type yes to delete: ").strip().lower() != "yes":
+                        _out(
+                            "Nothing deleted; copies are still on."
+                            if copies.is_on(conn)
+                            else "Nothing deleted."
+                        )
+                        return 1
+                removed = copies.turn_off(conn, folder, remove=args.remove)
+                if args.remove:
+                    _out(f"Readable copies are off, and {_plural(removed, 'file')} removed.")
+                else:
+                    _out(
+                        f"Readable copies are off. The {_plural(files, 'file')} in {folder} stay as they are"
+                    )
+                    _out("  (no longer updated). `chatrecall copies off --remove` deletes them.")
+            else:  # status
+                on, files = copies.describe_state(conn, folder)
+                _out(f"Readable copies: {'on' if on else 'off'}; {_plural(files, 'file')} in {folder}")
+                if not on:
+                    _out("  `chatrecall copies on` keeps a Markdown file of every chat there.")
+        except OSError as e:
+            raise CommandError(f"Couldn't update the readable copies: {e}") from None
     return 0
 
 
@@ -727,6 +801,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lmstudio-dir", metavar="PATH", help="LM Studio's home or conversations folder")
     p.add_argument("--json", action="store_true", help="output JSON")
     p.set_defaults(func=cmd_where)
+
+    p = sub.add_parser("copies", help="readable copies: a Markdown file of every chat, kept up to date")
+    p.add_argument("action", choices=("on", "off", "status"), nargs="?", default="status")
+    p.add_argument("--remove", action="store_true", help="with off: delete the copies ChatRecall wrote")
+    p.add_argument("--yes", action="store_true", help="with off --remove: don't ask for confirmation")
+    p.set_defaults(func=cmd_copies)
 
     p = sub.add_parser("open", help="open the data folder in Finder / Explorer / your file manager")
     p.set_defaults(func=cmd_open)

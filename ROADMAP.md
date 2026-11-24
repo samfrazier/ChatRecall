@@ -131,7 +131,7 @@ tool names only, no tool output imported, files untouched. 179 tests.
 - Saved, reusable packages (e.g. `python-project.md`) and `recall_save` (requires approval)
 - Copy/export fallback for models that can't call tools
 - **Your data as files** (part two of three, opt-in):
-  - Readable copies: a setting that keeps a Markdown copy of every chat in `<data folder>/chats/`, updated automatically, so your history is also plain files any editor opens. Deleting a chat removes its copy too
+  - Readable copies: a setting that keeps a Markdown copy of every chat in `<data folder>/chats.noindex/` (the name keeps Spotlight out), updated automatically, so your history is also plain files any editor opens. Deleting a chat removes its copy too
   - In-chat export ("give me the file for the trip chat"): writes only into `<data folder>/exports/` and is off unless enabled, since it's the first tool with a side effect
 - **Local incognito mode** (agreed 2026-11-19): rename a chat in Jan or LM Studio so its title starts with `🕶` or contains
   `[incognito]`, and ChatRecall keeps saving it but leaves it out of every recall tool (search, list, read, packages).
@@ -147,7 +147,7 @@ tool names only, no tool output imported, files untouched. 179 tests.
 Agreed 2026-11-20:
 - Step A: local incognito mode and the usage-log change. Step B: `recall_context` plus the copy/paste fallback
   (`chatrecall context "topic" [--copy]`). Step C: saved packages (`chatrecall package …`, `recall_save`). Step D:
-  readable copies (`--readable-copies`) and `recall_export`. Step E: acceptance test with a made-up multi-chat project
+  readable copies (`chatrecall copies on`; first planned as a `--readable-copies` flag) and `recall_export`. Step E: acceptance test with a made-up multi-chat project
 - Side-effect tools (`recall_save`, `recall_export`) are off by default: they must be named in `--tools`, and the chat
   apps ask before each call
 - Budgets in tokens, estimated as characters ÷ 4 (no tokenizer dependency): about 2,000 by default, 8,000 at most.
@@ -166,7 +166,7 @@ Agreed 2026-11-20:
   own Allow dialog the approval: allowed saves are stored approved, labeled "allowed by the user in the app when saved".
   Without it, `chatrecall package approve` as above; later, an approve button in the optional GUI
 
-**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped). Step B done: `recall_context` and `chatrecall context [--copy]`. Step C done: saved packages (`chatrecall package …`) and the opt-in `recall_save` (option B: a model's packages wait for approval).
+**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped). Step B done: `recall_context` and `chatrecall context [--copy]`. Step C done: saved packages (`chatrecall package …`) and the opt-in `recall_save` (option B: a model's packages wait for approval). Step D built (2026-11-24): readable copies (`chatrecall copies on|off|status`) and the opt-in `recall_export`.
 
 **Done when:** a package for a multi-chat project fits its budget, and pasting it into a fresh chat lets the model continue the work.
 

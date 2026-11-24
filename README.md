@@ -43,6 +43,7 @@ chatrecall status                  # where the archive is and what's in it
 chatrecall delete 3                # permanently delete one chat from the archive
 chatrecall context garden script --copy   # a memory package to paste into any chat
 chatrecall package save garden script      # save it for reuse (also: list, show, export, approve, delete)
+chatrecall copies on               # keep a readable Markdown file of every chat, updated automatically
 chatrecall where                   # where your data is saved and where chats are read from
 chatrecall open                    # open the data folder
 chatrecall mcp-config jan          # settings to add ChatRecall in Jan (see docs/setup.md)

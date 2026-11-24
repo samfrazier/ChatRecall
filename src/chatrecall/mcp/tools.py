@@ -23,7 +23,13 @@ from chatrecall.core import Archive, SearchHit, StoredConversation, is_incognito
 from chatrecall.core.search import build_match_query
 from chatrecall.export import app_name
 from chatrecall.mcp.protocol import Tool, ToolError
-from chatrecall.recall import LOOKUP_TOOLS, WORD, lookup_chat_ids, rank  # noqa: F401 (re-exported)
+from chatrecall.recall import (  # noqa: F401 (re-exported)
+    LOOKUP_TOOLS,
+    WORD,
+    current_chat_ids,
+    lookup_chat_ids,
+    rank,
+)
 
 DEFAULT_MAX_CHARS = 20_000
 # Speaker labels as the model should read them ("You" would be ambiguous to a model).
@@ -38,7 +44,7 @@ RECENT_MS = 120_000
 # Offered unless --tools says otherwise. All of them only read.
 ALL_TOOLS = ("recall_search", "recall_list", "recall_conversation", "recall_context", "recall_info")
 # Tools that change something: only offered when named in --tools.
-OPT_IN_TOOLS = ("recall_save",)
+OPT_IN_TOOLS = ("recall_save", "recall_export")
 KNOWN_TOOLS = ALL_TOOLS + OPT_IN_TOOLS
 _WORD = WORD
 
@@ -293,7 +299,12 @@ def recall_list(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
     title = _str_arg(args, "title")
     stats.query_chars = len(title) if title else 0
     conn = ctx.conn_factory()
-    summaries = [s for s in Archive(conn).summaries(source=app) if not is_incognito(s.conversation.title)]
+    current = current_chat_ids(conn, ctx.now_ms() - RECENT_MS)  # the chat being asked in isn't a past chat
+    summaries = [
+        s
+        for s in Archive(conn).summaries(source=app)
+        if not is_incognito(s.conversation.title) and s.conversation.id not in current
+    ]
     if title:
         words = [w.lower() for w in _WORD.findall(title)]
         summaries = [s for s in summaries if all(w in (s.conversation.title or "").lower() for w in words)]
@@ -620,6 +631,105 @@ def recall_save(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
     )
 
 
+# ---------------------------------------------------------------------------------------- recall_export
+EXPORT_FORMATS = {"md": ".md", "markdown": ".md", "json": ".json"}
+
+
+def export_description(ctx: Context) -> str:
+    find = " Find the chat ID with recall_search or recall_list first." if ctx.has("recall_search") else ""
+    return (
+        "Save one of the user's saved chats as a file on their computer, when they ask for a file, copy, "
+        "export or download of a chat ('give me the file for the trip chat', 'export that conversation', "
+        "'save that chat as a document'). Needs the chat ID (the number shown as 'Chat 12')." + find + " "
+        "Markdown (default) opens in any text editor; JSON is for programs. The file goes into ChatRecall's "
+        "exports folder, never anywhere else, and never replaces an earlier file. Give the user the path "
+        "exactly as returned. If no saved chat matches what the user asked for, say so; never export a "
+        "different chat instead. Don't use it to read a chat yourself: use recall_conversation."
+    )
+
+
+EXPORT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "integer", "minimum": 1, "description": "The chat ID, e.g. 12 for 'Chat 12'."},
+        "format": {
+            "type": "string",
+            "enum": ["md", "json"],
+            "description": "md (Markdown, the default) or json.",
+        },
+    },
+    "required": ["id"],
+    "additionalProperties": False,
+}
+
+
+def _new_file(folder: Path, stem: str, ext: str) -> tuple[Path, Any]:
+    """Create a file that didn't exist before: 'name.md', else 'name (2).md', … Never overwrites."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for n in range(1, 1000):
+        path = folder / (f"{stem}{ext}" if n == 1 else f"{stem} ({n}){ext}")
+        try:
+            return path, path.open("x", encoding="utf-8")
+        except FileExistsError:
+            continue
+    raise ToolError("Too many exports of this chat already; ask the user to tidy the exports folder.")
+
+
+def recall_export(ctx: Context, args: dict[str, Any], stats: CallStats) -> str:
+    from chatrecall import copies, where
+    from chatrecall.export import conversation_record, render
+
+    raw = args.get("id")
+    if isinstance(raw, str) and _CHAT_ID.match(raw):
+        raw = int(_CHAT_ID.match(raw).group(1))
+    if isinstance(raw, float) and raw.is_integer():
+        raw = int(raw)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ToolError("`id` is required: the chat number, e.g. 12 for 'Chat 12' in search results.")
+    fmt = args.get("format") or "md"
+    ext = EXPORT_FORMATS.get(fmt.lower().strip(" .")) if isinstance(fmt, str) else None
+    if ext is None:
+        raise ToolError("`format` must be md or json.")
+    if ctx.db_path is None:
+        raise ToolError("ChatRecall can't tell where its data folder is from here.")
+    archive = Archive(ctx.conn_factory())
+    conv = archive.get_conversation_by_id(raw)
+    if conv is None:
+        hint = " Use recall_search or recall_list to find chat IDs." if ctx.has("recall_list") else ""
+        raise ToolError(f"There is no saved chat with ID {raw}.{hint}")
+    if conv.id in current_chat_ids(archive.conn, ctx.now_ms() - RECENT_MS):
+        raise ToolError(
+            f"Chat {raw} is the conversation happening right now, not an earlier chat, so it isn't exported. "
+            "If the user asked for an earlier chat, find it with recall_search or recall_list; if none "
+            "matches, tell them so instead of exporting something else."
+        )
+    if is_incognito(conv.title):
+        raise ToolError(
+            f"Chat {raw} is in local incognito mode, so it can't be exported from a chat. The user can export "
+            f"it themselves with `chatrecall export {raw}`."
+        )
+    rec = conversation_record(archive, conv)
+    text = render([rec], "json" if ext == ".json" else "md", exported_at=ctx.now_ms())
+    # The name comes from the chat's own title and ID, never from the model.
+    stem = copies.file_name(conv.id, conv.title, conv.created_at or conv.first_seen_at).removesuffix(".md")
+    path, f = _new_file(where.exports_folder(Path(ctx.db_path)), stem, ext)
+    with f:
+        f.write(text)
+    stats.results = 1
+    kind = "JSON" if ext == ".json" else "Markdown"
+    lookup = (
+        " Tell the user that in this chat, earlier chats were looked up with ChatRecall, so it mostly repeats"
+        " them; if they meant an original chat, offer to find it."
+        if lookup_chat_ids(archive.conn, {conv.id})
+        else ""
+    )
+    return (
+        f'Saved chat {conv.id} "{_title(conv)}" ({len(rec["messages"])} messages) as a {kind} file:\n{path}\n'
+        "Give the user this path exactly. They can open the folder in a terminal with `chatrecall open`."
+        + lookup
+    )
+
+
 # ---------------------------------------------------------------------------------------------- registry
 def build_tools(
     ctx: Context, wrap: Callable[[str, ToolHandler], Callable[[dict[str, Any]], str]]
@@ -635,6 +745,7 @@ def build_tools(
         ),
         "recall_info": ("Where your chats are saved", info_description, INFO_SCHEMA, recall_info),
         "recall_save": ("Save a memory package", save_description, SAVE_SCHEMA, recall_save),
+        "recall_export": ("Save a chat as a file", export_description, EXPORT_SCHEMA, recall_export),
         "recall_conversation": (
             "Read a saved chat",
             conversation_description,
@@ -654,7 +765,7 @@ def build_tools(
                 description=describe(ctx),
                 input_schema=schema,
                 handler=wrap(name, lambda args, stats, fn=fn: fn(ctx, args, stats)),
-                # recall_save writes (it adds a package); every other tool only reads.
+                # recall_save and recall_export write (a package, a new file); the others only read.
                 annotations={
                     "readOnlyHint": name not in OPT_IN_TOOLS,
                     "destructiveHint": False,

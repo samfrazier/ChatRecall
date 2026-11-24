@@ -114,9 +114,11 @@ unless you chose "Always allow", Jan or LM Studio asks first); `chatrecall packa
 | `recall_context` | Gather background on one topic from several chats (a memory package), within a size budget |
 | `recall_save` | *Opt-in.* Save a short package the model wrote (e.g. a project summary), pending your approval |
 | `recall_info` | Say where your chats are saved, how much is saved per app, and when something was last saved |
+| `recall_export` | *Opt-in.* Save one chat as a Markdown or JSON file in ChatRecall's `exports` folder |
 
-All five only read. A sixth, `recall_save`, is off unless you turn it on (see
-[Saved packages](#saved-packages)). To offer fewer tools, add one argument such as
+The first five only read and are on by default. `recall_save` and `recall_export` write something (a
+package, a new file), so they're off unless you name them in `--tools` (see
+[Saved packages](#saved-packages) and [Your chats as files](#your-chats-as-files)). To offer fewer tools, add one argument such as
 `--tools=recall_search,recall_conversation`. Keep it in one box with the `=`: as two boxes, the list
 must come right after `--tools`, or ChatRecall won't start ("expected one argument").
 
@@ -233,6 +235,38 @@ chat at all, delete it in the app and run `chatrecall delete ID`.
 - `chatrecall open` opens the data folder in Finder, Explorer or your file manager.
 - In a chat, ask "where are my chats saved?": the model can answer with `recall_info`.
 
+### Your chats as files
+
+**Readable copies** keep a Markdown file of every saved chat, so your history is also plain files that
+any text editor opens. They're off until you switch them on, once:
+
+```bash
+.venv/bin/chatrecall copies on       # write them now and keep them up to date
+.venv/bin/chatrecall copies          # on or off, and how many files
+.venv/bin/chatrecall copies off      # stop updating them (the files stay)
+.venv/bin/chatrecall copies off --remove   # stop, and delete the copies ChatRecall wrote
+```
+
+- They're in the `chats.noindex` folder next to the archive, one folder per app, named like
+  `2026-03-14 Garden script (12).md` (12 is the chat's ChatRecall ID). `chatrecall open` shows the folder.
+- They're updated whenever ChatRecall saves: every 5 seconds while Jan or LM Studio runs it, and on
+  `chatrecall sync`. The switch is stored in the archive, so there's nothing to add to the apps' settings.
+- Renaming a chat renames its file. Deleting a chat from the archive (`chatrecall delete`,
+  `--mirror-deletions`) deletes its copy; a chat deleted only in its app keeps its copy, marked as deleted.
+- Each file shows the current version of every message. Earlier versions of edited messages stay in the
+  archive: `chatrecall export ID --revisions`.
+- Incognito chats are included: they're your files. Local incognito mode only hides chats from the model.
+- The `.noindex` at the end of the folder's name keeps your chats out of Spotlight search (otherwise
+  they'd show up in system-wide searches). The files are as private as the rest of your user folder;
+  if your data folder is in a synced or backed-up place, the copies go there too.
+- `copies off --remove` only deletes files ChatRecall wrote; anything else you put in the folder stays.
+
+**Exporting from a chat** (`recall_export`, opt-in): add `recall_export` to `--tools`, and you can ask
+"give me the file for the garden script chat". The model picks the chat; ChatRecall names the file after
+the chat's title and writes it into the `exports` folder next to the archive, never anywhere else, and never
+over an earlier file (a second export gets "(2)"). The app asks before each export. Chats in local
+incognito mode can't be exported from a chat; `chatrecall export ID` still works for you.
+
 ## Privacy
 
 - Everything stays on your machine. ChatRecall makes no network connections.
@@ -252,6 +286,7 @@ chat at all, delete it in the app and run `chatrecall delete ID`.
 | Problem | Fix |
 |---|---|
 | No green dot / server error in Jan | Run the command and arguments from `mcp-config` in a terminal: it should print "MCP server ready" and wait. Press Ctrl-D to stop it. |
+| "unrecognized arguments" or "expected one argument" | An argument box is left over or out of order. Each box holds one argument; for the tool list use a single `--tools=…` box and delete any other box with tool names. |
 | The model says it can't access your history | Start a **new chat** and check for the wrench icon. Make sure Tools is on for the model. |
 | The model never calls the tool | Smaller models sometimes need a nudge: "search my chat history for …". Mentioning earlier chats helps. |
 | A new chat isn't found | Saving runs every 5 seconds while the app is open; `chatrecall status` shows the last save. |

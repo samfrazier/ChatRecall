@@ -225,3 +225,23 @@ automatically → ask Jan to recall something whenever you want.
   digits only (underscores split words; schema v4 re-keys saved packages), `[[…]]` markup is stripped from a model's
   saves, and the descriptions say that "remember that …" with new information means save (the search description says so
   too when `recall_save` is on). With the tool off, the model claimed "I've saved the detail" anyway: docs say how to tell.
+- **Readable copies** (`copies.py`, agreed 2026-11-24): one switch, `chatrecall copies on|off`, stored in the archive
+  (schema v5 adds a `settings` table) instead of a `--readable-copies` flag: with a flag, Jan's server, LM Studio's server
+  and `sync` would each need it, and copies would silently stop when one lacked it. `copies.refresh` runs after every
+  Saver round, after `sync` and after `delete`. Schema v5's `readable_copies` table maps each chat to its file and a
+  signature (format version, `last_synced_at`, deleted-in-app time, title, count and newest ID of current messages); a
+  chat is re-rendered only when its signature, file name or file is missing or different. It has no foreign key on
+  purpose: a row whose chat is gone names the file to remove. Files are `chats.noindex/<App>/<date> <title> (<id>).md`, written
+  to a temporary file and renamed (two servers may refresh at once), with the current version of each message only.
+  Incognito chats are included. The `.noindex` folder name keeps Spotlight out: tested on macOS, the data folder in
+  Application Support is indexed, and a `.metadata_never_index` file has no effect on a folder (only on a volume). `copies off --remove`
+  deletes only the files listed in the table, then the folder if it's empty.
+- **`recall_export`** (opt-in, `readOnlyHint: false`): the model passes a chat ID and `md`/`json`; the file name comes from
+  the chat's title and ID through the same `safe_name`, never from the model, and goes into `exports/` next to the
+  archive, opened with mode `x` so nothing is overwritten ("(2)", "(3)", … on repeats). Incognito chats are refused, as
+  in `recall_conversation`. `where` / `recall_info` show both folders.
+- **Tried in Jan (2026-11-24):** asked for "the file for my garden chat" with no such chat saved, Jan-v3.5-4B called
+  `recall_list(title=garden)`, which found the chat being asked in (Jan titles a new chat after its first question), and
+  exported that. `recall.current_chat_ids` (for Jan, any question of the user's from the last 2 minutes, since Jan saves a half-written reply between tool calls; for LM Studio, an unanswered last question) now keeps that chat out of `recall_list`, and `recall_export` refuses it with a hint to say no
+  chat matched. Also seen: a copy renamed in Finder is left alone (it's the user's file now) and the copy is written again
+  under its proper name.

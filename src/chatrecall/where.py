@@ -42,10 +42,23 @@ class DataInfo:
     apps: list[AppInfo] = field(default_factory=list)
     packages: int = 0  # saved memory packages
     packages_unchecked: int = 0  # of which written by a model and not approved yet
+    copies_folder: Path | None = None  # readable copies (chatrecall copies on)
+    copies_on: bool = False
+    copies_files: int = 0
+    exports_folder: Path | None = None  # files written by recall_export
+    exports_files: int = 0
 
     @property
     def chats(self) -> int:
         return sum(a.chats for a in self.apps)
+
+
+EXPORTS_FOLDER_NAME = "exports"
+
+
+def exports_folder(db_path: Path) -> Path:
+    """Where recall_export writes files (and nowhere else)."""
+    return Path(db_path).parent / EXPORTS_FOLDER_NAME
 
 
 def _size(paths: list[Path]) -> int:
@@ -64,6 +77,13 @@ def describe(
         usage_log=usage_log,
         usage_log_bytes=usage_log.stat().st_size if usage_log.is_file() else None,
     )
+    from chatrecall import copies
+
+    info.copies_folder = copies.folder_for(db_path)
+    info.copies_on, info.copies_files = copies.describe_state(conn, info.copies_folder)
+    info.exports_folder = exports_folder(db_path)
+    if info.exports_folder.is_dir():
+        info.exports_files = sum(1 for p in info.exports_folder.iterdir() if p.is_file())
     counts: dict[str, tuple[int, int, int, int]] = {}
     runs = {}
     if conn is not None:
@@ -125,6 +145,19 @@ def as_text(info: DataInfo) -> str:
             else ""
         )
         lines.append(f"  Saved memory packages: {info.packages}{waiting} (in the archive file)")
+    if info.copies_on:
+        lines.append(
+            f"  Readable copies: {info.copies_folder} ({info.copies_files} Markdown files, one per chat, kept up"
+            " to date)"
+        )
+    elif info.copies_files:
+        lines.append(
+            f"  Readable copies: off; {info.copies_files} older files are still in {info.copies_folder}"
+        )
+    else:
+        lines.append("  Readable copies: off (`chatrecall copies on` keeps a Markdown file of every chat)")
+    if info.exports_files:
+        lines.append(f"  Exported chats: {info.exports_folder} ({info.exports_files} files)")
     lines += ["", "ChatRecall reads (never changes) your chats from:"]
     for a in info.apps:
         if a.reads_from is None:

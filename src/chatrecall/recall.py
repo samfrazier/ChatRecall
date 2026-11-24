@@ -94,6 +94,26 @@ def lookup_chat_ids(conn: sqlite3.Connection, ids: set[int] | None = None) -> se
     return {r[0] for r in conn.execute(sql, params)}
 
 
+def current_chat_ids(conn: sqlite3.Connection, since: int) -> set[int]:
+    """Chats that are probably being asked in right now. The apps save the question before the model calls
+    a tool, and Jan titles a new chat after it, so "give me my garden chat" would otherwise find itself.
+
+    * Messages with their own time (Jan): a user message from ``since`` (ms) or later. Jan also saves the
+      model's reply while it's being written (between tool calls), so the question isn't always last.
+    * Messages without one (LM Studio, which doesn't save unfinished replies): the last message is the
+      user's, first saved by ChatRecall from ``since`` on, with no reply yet. (Not "first seen recently"
+      alone: right after a first sync, every message was.)
+    """
+    rows = conn.execute(
+        "SELECT m.conversation_id FROM messages m WHERE m.superseded_at IS NULL AND m.role = 'user' AND ("
+        "  (m.created_at IS NOT NULL AND m.created_at >= ?)"
+        "  OR (m.created_at IS NULL AND m.first_seen_at >= ? AND m.position = (SELECT MAX(p.position)"
+        "      FROM messages p WHERE p.conversation_id = m.conversation_id AND p.superseded_at IS NULL)))",
+        (since, since),
+    )
+    return {r[0] for r in rows}
+
+
 def one_per_chat_first(hits: list[SearchHit]) -> list[SearchHit]:
     """Each chat's best match first (in rank order), then the rest. Keeps one chat that repeats the
     search words many times (e.g. several failed attempts at the same question) from filling every place."""

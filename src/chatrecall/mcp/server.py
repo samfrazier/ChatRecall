@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from chatrecall import __version__
+from chatrecall import __version__, copies
 from chatrecall.core import Archive, open_database
 from chatrecall.importers import apps
 from chatrecall.mcp import tools
@@ -209,6 +209,7 @@ class Saver(threading.Thread):
                         continue
                     missing.discard(found.app.name)
                     self._sync(archive, found.app, found.data_dir)
+                self._refresh_copies(conn)
                 self.rounds += 1
                 self.stop_event.wait(self.interval)
         finally:
@@ -231,6 +232,16 @@ class Saver(threading.Thread):
                 app.label,
                 s["messages_added"],
             )
+
+    def _refresh_copies(self, conn: sqlite3.Connection) -> None:
+        """Readable copies, if the user turned them on (`chatrecall copies on`)."""
+        try:
+            done = copies.refresh(conn, copies.folder_for(Path(self.db_path)))
+        except Exception:  # never let the copies stop saving
+            log.exception("updating the readable copies failed; will retry")
+            return
+        if done.written or done.removed:
+            log.info("readable copies: %d written, %d removed", done.written, done.removed)
 
     def stop(self, timeout: float = 10.0) -> None:
         self.stop_event.set()
