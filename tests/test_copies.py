@@ -39,7 +39,7 @@ def two_chats(archive):
 
 
 def files(folder: Path) -> list[str]:
-    return sorted(str(p.relative_to(folder)) for p in folder.glob("*/*.md"))
+    return sorted(p.relative_to(folder).as_posix() for p in folder.glob("*/*.md"))
 
 
 # ------------------------------------------------------------------------------------------- copies
