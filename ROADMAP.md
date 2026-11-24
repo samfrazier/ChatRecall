@@ -166,9 +166,19 @@ Agreed 2026-11-20:
   own Allow dialog the approval: allowed saves are stored approved, labeled "allowed by the user in the app when saved".
   Without it, `chatrecall package approve` as above; later, an approve button in the optional GUI
 
-**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped). Step B done: `recall_context` and `chatrecall context [--copy]`. Step C done: saved packages (`chatrecall package …`) and the opt-in `recall_save` (option B: a model's packages wait for approval). Step D built (2026-11-24): readable copies (`chatrecall copies on|off|status`) and the opt-in `recall_export`.
+**Status (2026-11-20):** Step A done: local incognito mode and the usage-log change (off by default, capped). Step B done: `recall_context` and `chatrecall context [--copy]`. Step C done: saved packages (`chatrecall package …`) and the opt-in `recall_save` (option B: a model's packages wait for approval). Step D done (2026-11-24): readable copies (`chatrecall copies on|off|status`) and the opt-in `recall_export`. Step E done (2026-11-24): acceptance test passed.
 
 **Done when:** a package for a multi-chat project fits its budget, and pasting it into a fresh chat lets the model continue the work.
+
+**Status (2026-11-24): done.** Acceptance test passed with a made-up coding project over five chats in Jan and LM Studio
+(plus an unrelated chat sharing a word). The 2,000-token package held every project chat and decision and left the
+unrelated chat out; pasted into a fresh LM Studio chat with ChatRecall off, the model summarized the project correctly,
+chat by chat, without asking for anything again. Caveat: the small model chose its own next step instead of the one the
+chats named, even with the chats in date order; saying the next step outright works with any model.
+Fixes found along the way: packages cover every chat before adding detail (long code replies had crowded out two of four
+chats), show chats oldest first with times, leave out chats sharing only one topic word, and treat chats where a package
+was pasted as lookups. `tests/test_acceptance.py` keeps the automated half in CI. Follow-up: chat IDs can be reused after
+a deletion (SQLite rowid reuse).
 
 ### Phase 6 — Optional always-on service
 - `chatrecall service install / uninstall / status` using each OS's native mechanism (launchd, Windows startup task, systemd user service)

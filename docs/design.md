@@ -245,3 +245,26 @@ automatically → ask Jan to recall something whenever you want.
   exported that. `recall.current_chat_ids` (for Jan, any question of the user's from the last 2 minutes, since Jan saves a half-written reply between tool calls; for LM Studio, an unanswered last question) now keeps that chat out of `recall_list`, and `recall_export` refuses it with a hint to say no
   chat matched. Also seen: a copy renamed in Finder is left alone (it's the user's file now) and the copy is written again
   under its proper name.
+- **Acceptance test (2026-11-24), part 1:** a made-up coding project over five chats in both apps (plus an unrelated chat
+  sharing one word). The first package (2,000 tokens) held only two chats: the model's replies were 400-1,500 tokens,
+  mostly code, while the decisions sat in the user's 20-50-token messages in the other chats. `build_package` now fills
+  in two passes: breadth (each matching chat, best first, gets its best piece: the user's words whole, the reply cut to
+  a fair share of what's left, at least ~250 tokens per chat) and then depth (in rank order, finish cut messages and add
+  more pieces). After the change the package held all five project chats and every decision, and none of 260 real
+  packages (four budgets) went over budget. Also: when some chats contain all of a topic's words, chats with only one of
+  them are left out (an "alarm clock" chat for "tide clock"; all but one word for longer topics,
+  `recall.chat_word_counts`). Seen too: a follow-up typed into a new chat without naming the project (a bare
+  "change that setting") can't be found by any topic search; the setup docs suggest naming the project. And LM
+  Studio can put a new conversation into an older, empty chat, which keeps that chat's ID.
+- **`tests/test_acceptance.py`** keeps the automated half in CI: a multi-chat project in both apps, every decision in the
+  package within budget, the one-shared-word chat left out, long replies not crowding out other chats, saved summary first.
+- **Acceptance test, part 2 (paste):** with only the pasted package, LM Studio's model continued the project with the right
+  decisions but skipped the next step the user had named: the chats were in relevance order, all dated the same day.
+  Packages now show the chosen chats oldest first, with times, and say so, so they end with the latest word. The paste
+  test also showed that a chat where a package was pasted matches every topic word; `recall.lookup_chat_ids` now counts
+  a message containing `PACKAGE_HEADER` as a lookup. (Also seen: SQLite reuses the ID of the newest chat after it's
+  deleted, so a ChatRecall ID can later name a different chat. Left for a later phase; it needs a table rebuild.)
+- **Acceptance test, result:** second paste, chats in date order ending with the user's stated next step: the
+  LM Studio model's status table was right chat by chat (each decision, the bug fix, the open question, the plan) and it asked for nothing again, but it again proposed its own next step and stopped before writing code.
+  Counted as passed (agreed 2026-11-24): the package carries what's needed in the right order; following a stated next
+  step is the model's part.

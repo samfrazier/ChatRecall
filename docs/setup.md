@@ -155,6 +155,10 @@ within a size budget, so a model can pick up where you left off.
   `--copy` puts it on your clipboard; without it, it's printed. `--budget 4000` makes it bigger
   (300 to 8,000 tokens; the default is 2,000, roughly 1,500 words).
 
+Packages cover every matching chat first (your own messages whole, long replies such as code shortened
+if needed), then use the room left for more detail. Tip: when you continue a project in a new chat, name
+it ("for my garden script: …"), so that chat can be found too; "change that setting" on its own can't.
+
 Packages follow the same rules as search: only your original chats (chats where you already looked
 something up, and chats in local incognito mode, are left out), each chat's best part first, and every
 matching message comes with its question or answer. The package says which matching chats didn't fit.

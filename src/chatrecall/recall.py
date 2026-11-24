@@ -66,9 +66,13 @@ def _imitation_sql() -> tuple[str, list[str]]:
     return "(" + " OR ".join(likes) + ")", params
 
 
+# The first line of every memory package (context.py). A chat where a package was pasted repeats other chats.
+PACKAGE_HEADER = "# Memory package: "
+
+
 def lookup_chat_ids(conn: sqlite3.Connection, ids: set[int] | None = None) -> set[int]:
     """Which of these chats (or all, if ``ids`` is None) are lookup chats: a reply called one of
-    ChatRecall's recall tools, or imitated such a call in its text.
+    ChatRecall's recall tools or imitated such a call in its text, or a memory package was pasted in.
 
     Importers record tool names (never inputs or outputs) in message metadata as ``tools_used``.
     """
@@ -87,9 +91,15 @@ def lookup_chat_ids(conn: sqlite3.Connection, ids: set[int] | None = None) -> se
     in_ids = ""
     if ids is not None:
         in_ids = " AND m.conversation_id IN (" + ", ".join("?" * len(ids)) + ")"
-    sql = called + in_ids + " UNION " + imitated + in_ids
+    pasted = "SELECT m.conversation_id FROM messages m WHERE m.superseded_at IS NULL AND m.content LIKE ? ESCAPE '\\'"
+    sql = called + in_ids + " UNION " + imitated + in_ids + " UNION " + pasted + in_ids
     params = (
-        list(LOOKUP_TOOLS) + (sorted(ids) if ids else []) + imitation_params + (sorted(ids) if ids else [])
+        list(LOOKUP_TOOLS)
+        + (sorted(ids) if ids else [])
+        + imitation_params
+        + (sorted(ids) if ids else [])
+        + ["%" + PACKAGE_HEADER.replace("_", "\\_").replace("%", "\\%") + "%"]
+        + (sorted(ids) if ids else [])
     )
     return {r[0] for r in conn.execute(sql, params)}
 
@@ -112,6 +122,24 @@ def current_chat_ids(conn: sqlite3.Connection, since: int) -> set[int]:
         (since, since),
     )
     return {r[0] for r in rows}
+
+
+def chat_word_counts(conn: sqlite3.Connection, words: list[str], chat_ids: set[int]) -> dict[int, int]:
+    """How many of ``words`` each chat contains anywhere in its current messages (with the same word
+    matching as search, so "clocks" counts for "clock")."""
+    counts = dict.fromkeys(chat_ids, 0)
+    if not chat_ids:
+        return counts
+    in_ids = ", ".join("?" * len(chat_ids))
+    for word in dict.fromkeys(w.lower() for w in words):
+        rows = conn.execute(
+            "SELECT DISTINCT m.conversation_id FROM messages_fts f JOIN messages m ON m.id = f.rowid"
+            f" WHERE messages_fts MATCH ? AND m.superseded_at IS NULL AND m.conversation_id IN ({in_ids})",
+            ['{content} : "' + word.replace('"', "") + '"', *sorted(chat_ids)],
+        )
+        for (cid,) in rows:
+            counts[cid] += 1
+    return counts
 
 
 def one_per_chat_first(hits: list[SearchHit]) -> list[SearchHit]:
