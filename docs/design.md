@@ -230,8 +230,9 @@ automatically → ask Jan to recall something whenever you want.
   and `sync` would each need it, and copies would silently stop when one lacked it. `copies.refresh` runs after every
   Saver round, after `sync` and after `delete`. Schema v5's `readable_copies` table maps each chat to its file and a
   signature (format version, `last_synced_at`, deleted-in-app time, title, count and newest ID of current messages); a
-  chat is re-rendered only when its signature, file name or file is missing or different. It has no foreign key on
-  purpose: a row whose chat is gone names the file to remove. Files are `chats.noindex/<App>/<date> <title> (<id>).md`, written
+  chat is re-rendered only when its signature, file name or file is missing or different. `last_synced_at` moves only
+  when the archived chat changes (not each time it is re-read), so a reply streaming in doesn't rewrite the copy every
+  round. It has no foreign key on purpose: a row whose chat is gone names the file to remove. Files are `chats.noindex/<App>/<date> <title> (<id>).md`, written
   to a temporary file and renamed (two servers may refresh at once), with the current version of each message only.
   Incognito chats are included. The `.noindex` folder name keeps Spotlight out: tested on macOS, the data folder in
   Application Support is indexed, and a `.metadata_never_index` file has no effect on a folder (only on a volume). `copies off --remove`

@@ -70,6 +70,20 @@ def test_unchanged_chats_are_not_rewritten(two_chats, folder):
     assert path.stat().st_mtime_ns == before
 
 
+def test_a_chat_reread_while_a_reply_streams_is_not_rewritten(two_chats, folder):
+    """Apps rewrite a chat's file many times while a reply streams in; each round re-reads it."""
+    copies.turn_on(two_chats.conn, folder)
+    path = folder / "Jan/2026-01-01 Garden script (1).md"
+    before = path.stat().st_mtime_ns
+    for _ in range(3):
+        two_chats.sync_conversation(
+            conv("j1", source="jan", title="Garden script", created_at=DAY),
+            msgs("Write a garden watering script.", "Use pin 17 and water at 6am."),
+        )
+        assert copies.refresh(two_chats.conn, folder).written == 0
+    assert path.stat().st_mtime_ns == before
+
+
 def test_changes_renames_and_deletions_follow_the_archive(two_chats, folder):
     a, c = two_chats, two_chats.conn
     copies.turn_on(c, folder)

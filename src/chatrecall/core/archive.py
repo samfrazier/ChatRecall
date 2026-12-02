@@ -42,10 +42,15 @@ class SyncResult:
     updated: int = 0  # metadata-only changes
     superseded: int = 0  # slots no longer present at the source
     unchanged: int = 0
+    details_changed: bool = False  # the chat's own fields (title, model, ...) changed
 
     @property
     def changed(self) -> bool:
-        return self.created or any((self.added, self.revised, self.restored, self.updated, self.superseded))
+        return (
+            self.created
+            or self.details_changed
+            or any((self.added, self.revised, self.restored, self.updated, self.superseded))
+        )
 
 
 class ForgottenChat(Exception):
@@ -82,7 +87,7 @@ class Archive:
             # Checked inside the transaction: the chat may have been deleted while it was being read.
             if self.is_forgotten(conv.source, conv.source_id):
                 raise ForgottenChat
-            conv_id, created = self._upsert_conversation(conv, now)
+            conv_id, created, details_changed = self._upsert_conversation(conv, now)
             counts = dict(added=0, revised=0, restored=0, updated=0, superseded=0, unchanged=0)
 
             current = {
@@ -113,7 +118,15 @@ class Archive:
                 self._supersede(row["id"], now)
                 counts["superseded"] += 1
 
-        return SyncResult(conversation_id=conv_id, created=created, **counts)
+            result = SyncResult(
+                conversation_id=conv_id, created=created, details_changed=details_changed, **counts
+            )
+            if result.changed and not created:
+                # last_synced_at is when the archived chat last changed, not when it was last read: an app
+                # rewrites a chat's file many times while a reply streams in, and readable copies are only
+                # rewritten when this moves.
+                self.conn.execute("UPDATE conversations SET last_synced_at = ? WHERE id = ?", (now, conv_id))
+        return result
 
     def mark_source_deleted(self, source: str, source_id: str) -> bool:
         """Record that a chat's source file is gone. The archived chat is kept.
@@ -319,7 +332,8 @@ class Archive:
         ).fetchone()
         return row["id"] if row else None
 
-    def _upsert_conversation(self, conv: ConversationIn, now: int) -> tuple[int, bool]:
+    def _upsert_conversation(self, conv: ConversationIn, now: int) -> tuple[int, bool, bool]:
+        """Returns (ID, created, existing chat's fields changed)."""
         existing = self._conversation_id(conv.source, conv.source_id)
         if existing is None:
             cur = self.conn.execute(
@@ -341,25 +355,27 @@ class Archive:
                     _dump(conv.metadata),
                 ),
             )
-            return cur.lastrowid, True
-        # Keep earlier values when the importer doesn't know a field this time (None).
-        self.conn.execute(
-            "UPDATE conversations SET title = COALESCE(?, title), model = COALESCE(?, model),"
-            " system_prompt = COALESCE(?, system_prompt), created_at = COALESCE(?, created_at),"
-            " updated_at = COALESCE(?, updated_at), last_synced_at = ?, source_deleted_at = NULL,"
-            " metadata = ? WHERE id = ?",
-            (
-                conv.title,
-                conv.model,
-                conv.system_prompt,
-                conv.created_at,
-                conv.updated_at,
-                now,
-                _dump(conv.metadata),
-                existing,
-            ),
+            return cur.lastrowid, True, False
+        # Keep earlier values when the importer doesn't know a field this time (None). Only a chat whose
+        # fields differ is written, so an unchanged chat keeps its last_synced_at.
+        values = (
+            conv.title,
+            conv.model,
+            conv.system_prompt,
+            conv.created_at,
+            conv.updated_at,
+            _dump(conv.metadata),
         )
-        return existing, False
+        cur = self.conn.execute(
+            "UPDATE conversations SET title = COALESCE(?1, title), model = COALESCE(?2, model),"
+            " system_prompt = COALESCE(?3, system_prompt), created_at = COALESCE(?4, created_at),"
+            " updated_at = COALESCE(?5, updated_at), metadata = ?6, last_synced_at = ?7, source_deleted_at = NULL"
+            " WHERE id = ?8 AND (title IS NOT COALESCE(?1, title) OR model IS NOT COALESCE(?2, model)"
+            "  OR system_prompt IS NOT COALESCE(?3, system_prompt) OR created_at IS NOT COALESCE(?4, created_at)"
+            "  OR updated_at IS NOT COALESCE(?5, updated_at) OR metadata IS NOT ?6 OR source_deleted_at IS NOT NULL)",
+            (*values, now, existing),
+        )
+        return existing, False, cur.rowcount > 0
 
     def _add_or_restore(self, conv_id: int, msg: MessageIn, now: int) -> str:
         latest = self.conn.execute(
