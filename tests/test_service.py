@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import signal
 import subprocess
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+import chatrecall
 from chatrecall.core import Archive, open_database
 from chatrecall.mcp.server import run_service
 
@@ -63,11 +65,18 @@ def test_stops_cleanly_on_sigterm(tmp_path):
     shutil.copytree(JAN_FIXTURES, data)
     db = tmp_path / "d" / "chatrecall.db"
     cmd = [sys.executable, "-m", "chatrecall", "--db", str(db), "service", "run", "--jan-dir", str(data)]
+    # CI runs the tests without installing the package (pytest puts src/ on the path), so the child process
+    # needs the same path to find it.
+    src = str(Path(chatrecall.__file__).resolve().parent.parent)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH")]))}
     proc = subprocess.Popen(
-        [*cmd, "--interval", "1"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        [*cmd, "--interval", "1"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
     )
     try:
-        assert wait_for(lambda: chats(db) == 4)
+        if not wait_for(lambda: chats(db) == 4 or proc.poll() is not None) or proc.poll() is not None:
+            proc.kill()
+            out, err = proc.communicate(timeout=15)
+            pytest.fail(f"the service didn't save the chats (exit code {proc.returncode}):\n{err}")
         proc.send_signal(signal.SIGTERM)
         out, err = proc.communicate(timeout=15)
     finally:
