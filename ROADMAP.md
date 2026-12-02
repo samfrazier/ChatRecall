@@ -178,9 +178,21 @@ chats named, even with the chats in date order; saying the next step outright wo
 Fixes found along the way: packages cover every chat before adding detail (long code replies had crowded out two of four
 chats), show chats oldest first with times, leave out chats sharing only one topic word, and treat chats where a package
 was pasted as lookups. `tests/test_acceptance.py` keeps the automated half in CI. Follow-up: chat IDs can be reused after
-a deletion (SQLite rowid reuse).
+a deletion (SQLite rowid reuse); fixed in Phase 6 Step A.
 
 ### Phase 6 — Optional always-on service
+Agreed 2026-12-01:
+- Step A: deletion fixes (below). Step B: a trial service on macOS, to check access and idle use before building the rest.
+  Step C: settings file (JSON). Step D: `chatrecall service`. Step E: choose and move the data folder. Step F: acceptance test
+- A chat the user deletes stays deleted (only its IDs and the time are remembered); `chatrecall restore` undoes that
+- Settings hold the data folder, app folders, interval and deletion mirroring; tools and `--trust-saves` stay per app.
+  Order: `--db`, `CHATRECALL_HOME`, settings file, default
+- Only one process saves at a time (a lock); the others answer and take over if it stops
+- `move` refuses while a server is active and marks the old archive as moved; a moved folder is readable only by its owner
+
+**Step A (2026-12-01), built:** planning tests showed that deleting a chat could leave its text in readable copies (with copies
+off) or exports, skip the erase step if a file was locked, be undone by the next sync, and pass its ID to another chat.
+
 - `chatrecall service install / uninstall / status` using each OS's native mechanism (launchd, Windows startup task, systemd user service)
 - Low idle resource use; only changed files get processed
 - **Choose where your data lives** (part three of three; needs the settings file this phase introduces):

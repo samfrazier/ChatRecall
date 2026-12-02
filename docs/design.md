@@ -268,3 +268,18 @@ automatically → ask Jan to recall something whenever you want.
   LM Studio model's status table was right chat by chat (each decision, the bug fix, the open question, the plan) and it asked for nothing again, but it again proposed its own next step and stopped before writing code.
   Counted as passed (agreed 2026-11-24): the package carries what's needed in the right order; following a stated next
   step is the model's part.
+
+## Deletion (Phase 6 Step A)
+
+- **Order:** delete the rows and remember the chat (one transaction), then its copy (`copies.prune`, whether copies are on or
+  off; a locked file is counted and retried, never raised), then erase, in a `finally` and last, because the copy's row
+  held the title. `erase_leftovers` reports a checkpoint blocked by a reader; `delete` says so, `chatrecall erase` retries.
+- **Stays deleted:** `forgotten_chats` (schema v6) holds the app, its chat ID, the old ChatRecall ID and the time. Checked before
+  reading a chat and again inside `sync_conversation`'s transaction, since another process may have read it before the
+  delete. Mirrored deletions aren't remembered: the app deleted those, and a restored backup should be saved again.
+- **Permanent IDs:** `settings.last_chat_id`, kept by a delete trigger and used when inserting, so the table needs no rebuild.
+  The upgrade starts it above IDs that only copies or packages still mention.
+- **Leftover files** (`leftovers.py`) are matched by the app's chat ID where our exports write it, not by file name, and never
+  deleted if they hold another chat. Only ChatRecall's own folders are searched.
+- `tests/test_delete_everywhere.py`: 16 of the first 18 tests failed on the code before this step; breaking any of the
+  15 rules they cover makes one fail.

@@ -40,7 +40,7 @@ chatrecall search sourdough        # keyword search; "quotes" for exact phrases
 chatrecall show 3                  # read a chat (or use the start of Jan's chat ID)
 chatrecall export 3 -f md          # Markdown, JSON (-f json) or JSONL (-f jsonl); -o FILE or FOLDER
 chatrecall status                  # where the archive is and what's in it
-chatrecall delete 3                # permanently delete one chat from the archive
+chatrecall delete 3                # permanently delete one chat from the archive (restore: allow it again)
 chatrecall context garden script --copy   # a memory package to paste into any chat
 chatrecall package save garden script      # save it for reuse (also: list, show, export, approve, delete)
 chatrecall copies on               # keep a readable Markdown file of every chat, updated automatically

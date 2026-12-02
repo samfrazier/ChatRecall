@@ -77,7 +77,7 @@ def test_cli_delete_asks_first(env, capsys, monkeypatch):
     capsys.readouterr()
     assert env("delete", "1") == 1
     out = capsys.readouterr().out
-    assert "Permanently delete chat 1" in out and "the next sync will save it again" in out
+    assert "Permanently delete chat 1" in out and "won't save it again unless you restore it" in out
     assert "Nothing deleted." in out
     monkeypatch.setattr("sys.stdin", io.StringIO("yes\n"))
     monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)

@@ -7,6 +7,7 @@
     chatrecall export ID --format md export chats as Markdown, JSON or JSONL
     chatrecall status                where the archive is and what's in it
     chatrecall delete ID             permanently delete one chat from the archive
+    chatrecall restore [ID]          let a chat you deleted be saved again (no ID: list them)
     chatrecall context TOPIC         a memory package to paste into any chat (--copy: to the clipboard)
     chatrecall package save NAME     save a memory package (also: list, show, export, approve, delete)
     chatrecall copies on             keep a readable Markdown copy of every chat (off: stop; status)
@@ -128,6 +129,10 @@ def cmd_sync(args: argparse.Namespace) -> int:
             if s["deleted"]:
                 kept = "also deleted from the archive" if args.mirror_deletions else "kept in the archive"
                 _out(f"  {_plural(s['deleted'], 'chat')} deleted in {label} ({kept})")
+            if s["forgotten"]:
+                _out(
+                    f"  {_plural(s['forgotten'], 'chat')} you deleted from the archive not saved again (see `restore`)"
+                )
             for t in report.chats:
                 if t.status == "skipped":
                     _out(f"  Skipped {_short(t.source_id)}: {t.reason}. It will be retried on the next sync.")
@@ -146,6 +151,8 @@ def _refresh_copies(archive: Archive, args: argparse.Namespace, *, verbose: bool
         raise CommandError(f"Couldn't update the readable copies: {e}") from None
     if verbose and (done.written or done.removed):
         _out(f"Readable copies: {done.written} written, {done.removed} removed")
+    if verbose and done.failed:
+        _out(f"Couldn't remove {done.failed} readable copies of deleted chats; the next sync tries again.")
 
 
 def cmd_list(args: argparse.Namespace) -> int:
@@ -243,6 +250,8 @@ def cmd_search(args: argparse.Namespace) -> int:
 
 
 def cmd_delete(args: argparse.Namespace) -> int:
+    from chatrecall import copies, leftovers, packages, where
+
     with _open(args) as archive:
         conv = _resolve(archive, args.ref)
         count = len(archive.messages(conv.id, include_superseded=True))
@@ -252,14 +261,86 @@ def cmd_delete(args: argparse.Namespace) -> int:
                 raise CommandError("Deleting needs confirmation: run it in a terminal, or add --yes.")
             print(f"Permanently delete {what} from the archive? This can't be undone.")
             if conv.source_deleted_at is None:
-                print(f"(It's still in {app_name(conv.source)}, so the next sync will save it again.)")
+                print(
+                    f"(It's still in {app_name(conv.source)}. ChatRecall won't save it again unless you restore it.)"
+                )
             if input("Type yes to delete: ").strip().lower() != "yes":
                 _out("Nothing deleted.")
                 return 1
-        archive.delete_conversation(conv.id)
-        _refresh_copies(archive, args)  # its readable copy goes too
-        archive.erase_leftovers()
+        folder = copies.folder_for(_db_path(args))
+        archive.delete_conversation(conv.id, forget=True)
+        failed, erased = 0, False
+        try:
+            _, failed = copies.prune(archive.conn, folder)  # its readable copy goes too, on or off
+        finally:
+            erased = archive.erase_leftovers()  # always, and last: the copy's row held the title
         _out(f"Deleted {what}.")
+        _out(f"It won't be saved again. To allow that: `chatrecall restore {conv.id}`.")
+        problems = []
+        if failed:
+            problems.append("its readable copy couldn't be removed (the next sync tries again)")
+        if not erased:
+            problems.append(
+                "deleted text may still be in the database files, because another program was reading them."
+                " Close Jan and LM Studio, then run `chatrecall erase`"
+            )
+        left = leftovers.find([folder, where.exports_folder(_db_path(args))], conv.source, conv.source_id)
+        tracked = {folder / r[0] for r in archive.conn.execute("SELECT path FROM readable_copies")}
+        files = [p for p in left.files if p not in tracked]
+        if files:
+            _out(f"{_plural(len(files), 'file')} still {'holds' if len(files) == 1 else 'hold'} this chat:")
+            for p in files:
+                _out(f"  {p}")
+            remove = args.files
+            if not args.yes and not remove:
+                with suppress(EOFError):  # Ctrl-D: keep them
+                    remove = input("Delete them too? Type yes to delete: ").strip().lower() == "yes"
+            if remove:
+                for p in files:
+                    try:
+                        p.unlink()
+                    except OSError as e:
+                        problems.append(f"{p} couldn't be deleted ({e.strerror or 'error'})")
+                _out("Deleted them." if not problems else "Some couldn't be deleted.")
+            else:
+                _out("They were kept. Delete them yourself if you want the chat gone completely.")
+        for p in left.shared:
+            _out(f"Kept {p}: it also holds other chats.")
+        for p in left.unreadable:
+            _out(f"Couldn't check {p}.")
+        quoting = [p.name for p in packages.all_packages(archive.conn) if conv.id in p.sources]
+        if quoting:
+            _out("Saved packages built from this chat may still quote it: " + ", ".join(quoting))
+            _out("  (`chatrecall package delete NAME` removes one.)")
+        if problems:
+            raise CommandError("The chat was deleted, but " + "; and ".join(problems) + ".")
+        return 0
+
+
+def cmd_erase(args: argparse.Namespace) -> int:
+    with _open(args) as archive:
+        if not archive.erase_leftovers():
+            raise CommandError(
+                "Another program is reading the archive. Close Jan and LM Studio and try again."
+            )
+        _out("Deleted text has been erased from the database files.")
+        return 0
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    with _open(args) as archive:
+        if args.id is None:
+            rows = archive.forgotten()
+            for r in rows:
+                _out(
+                    f"{r['conversation_id']}  {app_name(r['source'])} chat {_short(r['source_id'])},"
+                    f" deleted {_local(r['deleted_at'])}"
+                )
+            _out("`chatrecall restore ID` lets one be saved again." if rows else "No deleted chats.")
+            return 0
+        if not archive.restore(args.id):
+            raise CommandError(f"No deleted chat had ID {args.id}. Run `chatrecall restore` to see them.")
+        _out("The next sync will save it again if its app still has it, under a new ID.")
         return 0
 
 
@@ -566,7 +647,7 @@ def cmd_copies(args: argparse.Namespace) -> int:
                 )
                 _out("  `chatrecall open` shows the folder; `chatrecall copies off` stops updating them.")
             elif args.action == "off":
-                files = copies.count_files(folder)
+                files = copies.count_ours(conn, folder)
                 if args.remove and files and not args.yes:
                     if not sys.stdin.isatty():
                         raise CommandError(
@@ -851,7 +932,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("delete", help="permanently delete one chat from the archive")
     p.add_argument("ref", metavar="ID", help="ChatRecall ID (from `list`) or the start of the app's chat ID")
     p.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    p.add_argument("--files", action="store_true", help="also delete exported files that hold only this chat")
     p.set_defaults(func=cmd_delete)
+
+    p = sub.add_parser("erase", help="finish erasing deleted text, if a delete said it couldn't")
+    p.set_defaults(func=cmd_erase)
+
+    p = sub.add_parser("restore", help="let a chat you deleted be saved again (no ID: list them)")
+    p.add_argument("id", type=int, nargs="?", metavar="ID", help="the ChatRecall ID it had")
+    p.set_defaults(func=cmd_restore)
 
     p = sub.add_parser("mcp-config", help="print the entry to add in a chat app's MCP settings")
     p.add_argument("app", choices=("jan", "lmstudio"), help="which app")
