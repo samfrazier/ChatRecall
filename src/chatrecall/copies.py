@@ -42,6 +42,7 @@ _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 class Refresh:
     written: int = 0
     removed: int = 0
+    failed: int = 0  # copies of deleted chats that couldn't be removed
     total: int = 0  # copies that exist after the refresh
 
 
@@ -102,9 +103,31 @@ def _unlink(folder: Path, rel: str) -> None:
             path.parent.rmdir()
 
 
+def prune(conn: sqlite3.Connection, folder: Path) -> tuple[int, int]:
+    """Remove the copies of chats that aren't in the archive anymore, whether copies are on or off. Returns
+    how many were removed and how many couldn't be (they stay listed, so the next save tries again)."""
+    removed = failed = 0
+    gone = "conversation_id NOT IN (SELECT id FROM conversations)"
+    for conv_id, rel in conn.execute(
+        f"SELECT conversation_id, path FROM readable_copies WHERE {gone}"
+    ).fetchall():
+        try:
+            _unlink(folder, rel)
+        except OSError:
+            failed += 1
+            continue
+        conn.execute(f"DELETE FROM readable_copies WHERE conversation_id = ? AND {gone}", (conv_id,))
+        removed += 1
+    if removed:  # the rows held the chats' titles (in file names): clear them from the WAL file too
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return removed, failed
+
+
 def refresh(conn: sqlite3.Connection, folder: Path) -> Refresh:
-    """Bring the copies up to date with the archive. Does nothing while copies are off."""
+    """Bring the copies up to date with the archive. While copies are off, nothing is written, but copies of
+    chats deleted from the archive still go."""
     out = Refresh()
+    out.removed, out.failed = prune(conn, folder)
     if not is_on(conn):
         return out
     folder.mkdir(parents=True, exist_ok=True)
@@ -132,11 +155,6 @@ def refresh(conn: sqlite3.Connection, folder: Path) -> Refresh:
             (r["id"], rel, r["signature"]),
         )
         out.written += 1
-    for conv_id, (rel, _) in known.items():
-        if conv_id not in present:  # deleted from the archive
-            _unlink(folder, rel)
-            conn.execute("DELETE FROM readable_copies WHERE conversation_id = ?", (conv_id,))
-            out.removed += 1
     out.total = len(present)
     return out
 
@@ -160,6 +178,11 @@ def turn_off(conn: sqlite3.Connection, folder: Path, *, remove: bool = False) ->
         with contextlib.suppress(OSError):
             folder.rmdir()  # only if nothing else is in it
     return removed
+
+
+def count_ours(conn: sqlite3.Connection, folder: Path) -> int:
+    """Copies ChatRecall wrote that are still there (the user may keep other files in the folder)."""
+    return sum((folder / rel).is_file() for (rel,) in conn.execute("SELECT path FROM readable_copies"))
 
 
 def count_files(folder: Path) -> int:

@@ -48,6 +48,10 @@ class SyncResult:
         return self.created or any((self.added, self.revised, self.restored, self.updated, self.superseded))
 
 
+class ForgottenChat(Exception):
+    """The user deleted this chat from the archive, so it isn't saved again (`chatrecall restore` undoes it)."""
+
+
 class Archive:
     def __init__(self, conn: sqlite3.Connection, *, clock: Callable[[], int] = _now_ms) -> None:
         self.conn = conn
@@ -75,6 +79,9 @@ class Archive:
 
         now = self.clock()
         with self._transaction():
+            # Checked inside the transaction: the chat may have been deleted while it was being read.
+            if self.is_forgotten(conv.source, conv.source_id):
+                raise ForgottenChat
             conv_id, created = self._upsert_conversation(conv, now)
             counts = dict(added=0, revised=0, restored=0, updated=0, superseded=0, unchanged=0)
 
@@ -122,8 +129,10 @@ class Archive:
             exists = cur.rowcount > 0 or self._conversation_id(source, source_id) is not None
         return exists
 
-    def delete_conversation(self, conversation_id: int) -> bool:
+    def delete_conversation(self, conversation_id: int, *, forget: bool = False) -> bool:
         """Permanently delete one chat and all its messages. Returns False if there's no such chat.
+
+        ``forget``: the user chose to delete it, so later syncs don't save it again.
 
         Call :meth:`erase_leftovers` afterwards so the deleted text is also gone from the database files.
         """
@@ -138,16 +147,34 @@ class Archive:
             self.conn.execute(
                 "DELETE FROM sync_state WHERE source = ? AND source_id = ?", (row["source"], row["source_id"])
             )
+            if forget:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO forgotten_chats VALUES (?, ?, ?, ?)",
+                    (row["source"], row["source_id"], conversation_id, self.clock()),
+                )
         return True
 
-    def erase_leftovers(self) -> None:
+    def is_forgotten(self, source: str, source_id: str) -> bool:
+        sql = "SELECT 1 FROM forgotten_chats WHERE source = ? AND source_id = ?"
+        return self.conn.execute(sql, (source, source_id)).fetchone() is not None
+
+    def forgotten(self) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM forgotten_chats ORDER BY deleted_at DESC").fetchall()
+
+    def restore(self, conversation_id: int) -> bool:
+        """Let a deleted chat be saved again by the next sync, if its app still has it."""
+        cur = self.conn.execute("DELETE FROM forgotten_chats WHERE conversation_id = ?", (conversation_id,))
+        return cur.rowcount > 0
+
+    def erase_leftovers(self) -> bool:
         """Make deleted text unrecoverable from the database files.
 
         ``secure_delete`` (set by :func:`open_database`) zeroes freed pages; rebuilding the full-text
         index drops the deleted words it still held; the checkpoint clears old pages from the WAL file.
+        Returns False if another program reading the archive kept the checkpoint from finishing.
         """
         self.conn.execute("INSERT INTO messages_fts (messages_fts) VALUES ('optimize')")
-        self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
 
     # ------------------------------------------------------------------ reads
     def get_conversation(self, source: str, source_id: str) -> StoredConversation | None:
@@ -296,8 +323,11 @@ class Archive:
         existing = self._conversation_id(conv.source, conv.source_id)
         if existing is None:
             cur = self.conn.execute(
-                "INSERT INTO conversations (source, source_id, title, model, system_prompt, created_at,"
-                " updated_at, first_seen_at, last_synced_at, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO conversations (id, source, source_id, title, model, system_prompt, created_at,"
+                " updated_at, first_seen_at, last_synced_at, metadata) VALUES (1 + MAX("
+                " (SELECT COALESCE(MAX(id), 0) FROM conversations),"
+                " (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'last_chat_id')),"
+                " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     conv.source,
                     conv.source_id,

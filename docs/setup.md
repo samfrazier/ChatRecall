@@ -230,7 +230,7 @@ ChatRecall is running), with nothing to restart.
 This is **not** a browser's incognito mode, where nothing is saved: ChatRecall keeps the chat, it only
 keeps it out of recall. You still see incognito chats yourself: `chatrecall list` and `show` mark them,
 your own `chatrecall search` finds them, and `chatrecall where` counts them. If you'd rather not keep a
-chat at all, delete it in the app and run `chatrecall delete ID`.
+chat at all, run `chatrecall delete ID` and delete it in the app too.
 
 ## Where your data is
 
@@ -256,12 +256,13 @@ any text editor opens. They're off until you switch them on, once:
 - They're updated whenever ChatRecall saves: every 5 seconds while Jan or LM Studio runs it, and on
   `chatrecall sync`. The switch is stored in the archive, so there's nothing to add to the apps' settings.
 - Renaming a chat renames its file. Deleting a chat from the archive (`chatrecall delete`,
-  `--mirror-deletions`) deletes its copy; a chat deleted only in its app keeps its copy, marked as deleted.
+  `--mirror-deletions`) deletes its copy, even while copies are off; a chat deleted only in its app keeps its
+  copy, marked as deleted. A copy you renamed yourself is yours: `chatrecall delete` lists it and asks.
 - Each file shows the current version of every message. Earlier versions of edited messages stay in the
   archive: `chatrecall export ID --revisions`.
 - Incognito chats are included: they're your files. Local incognito mode only hides chats from the model.
 - The `.noindex` at the end of the folder's name keeps your chats out of Spotlight search (otherwise
-  they'd show up in system-wide searches). The files are as private as the rest of your user folder;
+  they'd show up in system-wide searches). The `exports` folder isn't kept out of Spotlight. The files are as private as the rest of your user folder;
   if your data folder is in a synced or backed-up place, the copies go there too.
 - `copies off --remove` only deletes files ChatRecall wrote; anything else you put in the folder stays.
 
@@ -282,8 +283,21 @@ incognito mode can't be exported from a chat; `chatrecall export ID` still works
 - When a model uses a tool in Jan or LM Studio, ChatRecall saves only the tool's **name** with the
   message, never the tool's input or output (for ChatRecall's own tools, that output is your history).
 - `chatrecall delete ID` permanently deletes one chat from the archive. Deleted text is overwritten in
-  the database files, not just hidden. If the chat still exists in Jan, the next save brings it back:
-  delete it in Jan too, or use `--mirror-deletions`.
+  the database files, not just hidden. (If another program is reading the archive at that moment, it says
+  so; `chatrecall erase` finishes the job.) Its readable copy goes too.
+  - **It stays deleted**, even if the app still has it: ChatRecall remembers the app's chat ID, the ID the
+    chat had and when you deleted it, nothing else. If you keep writing in that chat, the new messages
+    aren't saved either. `chatrecall restore` lists deleted chats; `chatrecall restore ID` lets one be saved
+    again. It isn't deleted from the app itself: do that there. Chats removed by `--mirror-deletions` aren't
+    remembered this way: if one returns to its app, it's saved again.
+  - **Files you asked for are listed, and you're asked about them:** exports (and renamed copies) in
+    ChatRecall's folders. With `--yes` they're kept unless you add `--files`. A file that also holds other
+    chats is never deleted.
+  - **What it can't reach:** files exported or copied elsewhere, backups, and other chats or saved packages
+    that repeat what was said (packages built from the chat are named). Files are deleted normally, not
+    overwritten.
+  - **Restart ChatRecall in Jan and LM Studio after updating it:** a server still running an older version
+    doesn't know about deleted chats and could save one again.
 
 ## Troubleshooting
 

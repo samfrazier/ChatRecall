@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from chatrecall.core.archive import Archive, SyncResult
+from chatrecall.core.archive import Archive, ForgottenChat, SyncResult
 from chatrecall.core.models import ConversationIn, MessageIn
 
 # Files modified this recently might still be changing within the filesystem's timestamp resolution,
@@ -84,7 +84,7 @@ def recently_modified(files: Sequence[Path], now_ns: int) -> bool:
 @dataclass(frozen=True)
 class ChatOutcome:
     source_id: str
-    status: str  # "new", "changed", "unchanged", "skipped" or "deleted"
+    status: str  # "new", "changed", "unchanged", "skipped", "deleted" or "forgotten" (the user deleted it)
     result: SyncResult | None = None
     reason: str | None = None  # why it was skipped (never contains chat text)
 
@@ -114,7 +114,7 @@ class SyncReport:
     def summary(self) -> dict:
         return {
             "checked": sum(1 for t in self.chats if t.status != "deleted"),
-            **{s: self.count(s) for s in ("new", "changed", "unchanged", "skipped", "deleted")},
+            **{s: self.count(s) for s in ("new", "changed", "unchanged", "skipped", "deleted", "forgotten")},
             **{f"messages_{a}": self.total(a) for a in ("added", "revised", "restored", "superseded")},
         }
 
@@ -139,6 +139,9 @@ def sync_source(
     chats = list(source.list_chats())
 
     for source_id, path in chats:
+        if archive.is_forgotten(source.name, source_id):
+            report.chats.append(ChatOutcome(source_id, "forgotten"))
+            continue
         fp = source.fingerprint(path)
         known = archive.get_conversation(source.name, source_id)
         if (
@@ -154,7 +157,11 @@ def sync_source(
         except ChatUnreadable as e:
             report.chats.append(ChatOutcome(source_id, "skipped", reason=str(e)))
             continue
-        result = archive.sync_conversation(chat.conversation, chat.messages)
+        try:
+            result = archive.sync_conversation(chat.conversation, chat.messages)
+        except ForgottenChat:  # deleted while it was being read
+            report.chats.append(ChatOutcome(source_id, "forgotten"))
+            continue
         status = "new" if result.created else "changed" if result.changed else "unchanged"
         report.chats.append(ChatOutcome(source_id, status, result))
         stored = "" if recently_modified(source.files(path), time.time_ns()) else chat.fingerprint
