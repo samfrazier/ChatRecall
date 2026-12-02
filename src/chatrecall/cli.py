@@ -744,6 +744,23 @@ def mcp_server_entry(app: str, db: str | None = None, python: str | None = None)
     return entry
 
 
+def cmd_service(args: argparse.Namespace) -> int:
+    from chatrecall.mcp import server
+
+    if args.interval < 1:
+        raise CommandError("--interval must be at least 1 second.")
+    try:
+        return server.run_service(
+            _db_path(args),
+            jan_dir=args.jan_dir,
+            lmstudio_dir=args.lmstudio_dir,
+            interval=args.interval,
+            mirror_deletions=args.mirror_deletions,
+        )
+    except DatabaseError as e:
+        raise CommandError(str(e)) from None
+
+
 def cmd_mcp_config(args: argparse.Namespace) -> int:
     entry = mcp_server_entry(args.app, args.db)
     if args.json:
@@ -928,6 +945,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="permanently delete archived chats that were deleted in their app (default: keep them)",
     )
     p.set_defaults(func=cmd_mcp)
+
+    p = sub.add_parser(
+        "service", help="save chats in the background, with no chat app running (Phase 6, trial)"
+    )
+    svc = p.add_subparsers(dest="action", required=True, metavar="ACTION")
+    q = svc.add_parser("run", help="run in the foreground until stopped (what the OS service manager starts)")
+    q.add_argument("--interval", type=float, default=5.0, metavar="SECONDS", help="how often to check (5)")
+    q.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
+    q.add_argument("--lmstudio-dir", metavar="PATH", help="LM Studio's home or conversations folder")
+    q.add_argument("--mirror-deletions", action="store_true", help="delete chats deleted in their app")
+    p.set_defaults(func=cmd_service)
 
     p = sub.add_parser("delete", help="permanently delete one chat from the archive")
     p.add_argument("ref", metavar="ID", help="ChatRecall ID (from `list`) or the start of the app's chat ID")

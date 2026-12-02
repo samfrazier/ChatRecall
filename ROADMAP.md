@@ -193,6 +193,14 @@ Agreed 2026-12-01:
 **Step A (2026-12-01), built:** planning tests showed that deleting a chat could leave its text in readable copies (with copies
 off) or exports, skip the erase step if a file was locked, be undone by the next sync, and pass its ID to another chat.
 
+**Step B (2026-12-02), trial passed on macOS:** `chatrecall service run` (saving, readable copies, clean stop on SIGTERM)
+ran as a launchd user agent (`ProcessType Background`) for about 23 minutes. It read both apps' chat folders with no
+permission prompt, and with ChatRecall switched off in each app it saved a new chat and its reply within one 5-second
+round. Idle: about 0.5% of one core and 13 MB. Found and fixed: a chat re-read while a reply streamed in had its readable
+copy rewritten every round. Also seen: an app starts its MCP server briefly while ChatRecall is being switched off, and
+that server saves too (harmless today; the Step C lock decides who saves). To decide in Step D: a longer default interval
+for the service (most idle use is the 5-second check).
+
 - `chatrecall service install / uninstall / status` using each OS's native mechanism (launchd, Windows startup task, systemd user service)
 - Low idle resource use; only changed files get processed
 - **Choose where your data lives** (part three of three; needs the settings file this phase introduces):

@@ -29,6 +29,33 @@ def test_resync_is_a_noop(archive):
     }
 
 
+def test_rereading_an_unchanged_chat_keeps_its_last_synced_at(archive):
+    archive.sync_conversation(conv(title="Trip"), msgs("a", "b"))
+    before = archive.get_conversation("lmstudio", "chat-1").last_synced_at
+    archive.sync_conversation(conv(title="Trip"), msgs("a", "b"))
+    archive.sync_conversation(conv(title=None), msgs("a", "b"))  # a field the app didn't report this time
+    assert archive.get_conversation("lmstudio", "chat-1").last_synced_at == before
+    r = archive.sync_conversation(conv(title="Trip"), msgs("a", "b", "c"))
+    assert archive.get_conversation("lmstudio", "chat-1").last_synced_at > before
+    assert r.changed
+
+
+def test_a_renamed_chat_counts_as_changed(archive):
+    archive.sync_conversation(conv(title="Trip"), msgs("a", "b"))
+    before = archive.get_conversation("lmstudio", "chat-1").last_synced_at
+    r = archive.sync_conversation(conv(title="Spring trip"), msgs("a", "b"))
+    assert (r.changed, r.details_changed, r.unchanged) == (True, True, 2)
+    stored = archive.get_conversation("lmstudio", "chat-1")
+    assert stored.title == "Spring trip" and stored.last_synced_at > before
+
+
+def test_a_chat_back_in_its_app_counts_as_changed(archive):
+    archive.sync_conversation(conv(), msgs("a", "b"))
+    archive.mark_source_deleted("lmstudio", "chat-1")
+    r = archive.sync_conversation(conv(), msgs("a", "b"))
+    assert r.changed and archive.get_conversation("lmstudio", "chat-1").source_deleted_at is None
+
+
 def test_metadata_only_change_updates_in_place(archive):
     archive.sync_conversation(conv(), msgs("a", "b"))
     r = archive.sync_conversation(conv(), msgs("a", "b", metadata={"tokens": 12}))

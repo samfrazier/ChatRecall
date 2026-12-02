@@ -224,12 +224,11 @@ class Saver(threading.Thread):
         s = report.summary()
         if s["new"] or s["changed"] or s["deleted"]:
             log.info(
-                "saved %s chats: %d new, %d changed, %d deleted in %s (%d messages added)",
+                "saved %s chats: %d new, %d changed, %d deleted (%d messages added)",
                 app.label,
                 s["new"],
                 s["changed"],
                 s["deleted"],
-                app.label,
                 s["messages_added"],
             )
 
@@ -246,6 +245,39 @@ class Saver(threading.Thread):
     def stop(self, timeout: float = 10.0) -> None:
         self.stop_event.set()
         self.join(timeout)
+
+
+def run_service(
+    db_path: str | Path,
+    *,
+    jan_dir: str | Path | None = None,
+    lmstudio_dir: str | Path | None = None,
+    interval: float = DEFAULT_INTERVAL,
+    mirror_deletions: bool = False,
+    stop: threading.Event | None = None,
+) -> int:
+    """Save chats in the background with no chat app involved, until stopped (Ctrl-C, or SIGTERM from the
+    OS's service manager). The same saving the MCP server does, without the MCP part."""
+    import signal
+
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s chatrecall: %(message)s")
+    open_database(db_path).close()  # creates or upgrades the archive before the saver opens it
+    stop = stop or threading.Event()
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+    saver = Saver(
+        db_path, jan_dir, lmstudio_dir=lmstudio_dir, interval=interval, mirror_deletions=mirror_deletions
+    )
+    saver.start()
+    log.info("service started (pid %d): saving every %gs", os.getpid(), interval)
+    while not stop.wait(1.0):
+        if not saver.is_alive():  # it only stops on its own if the archive can't be opened
+            log.error("saving stopped unexpectedly")
+            return 1
+    saver.stop()
+    log.info("service stopped")
+    return 0
 
 
 def run(
