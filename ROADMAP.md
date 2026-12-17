@@ -1,21 +1,25 @@
 # ChatRecall Roadmap
 
-Status: agreed 2026-11-17, reviewed 2026-11-19. Phases 0–4 done; Phase 5 (memory packages) next. Design background is in [docs/design.md](docs/design.md).
+Status: agreed 2026-11-17, reviewed 2026-11-19. **Direction changed 2026-12-16:** ChatRecall becomes the memory of
+our own chat app, and Jan and LM Studio are no longer used (see [ChatRecall app](#chatrecall-app)). Phases 0–5 and Phase 6
+Steps A–C are done; the rest of Phase 6 is re-scoped for the app and Phase 7 is dropped. Design background is in
+[docs/design.md](docs/design.md).
 
 ## Decisions
 
 | Topic | Decision |
 |---|---|
+| Direction | **Our own chat app, with ChatRecall as its memory** (decided 2026-12-16). Jan and LM Studio are no longer used: their chats are imported once into the app, and ChatRecall stops saving from them in the background. Not a fork of Jan |
 | v0.1 scope | **Core loop first**: auto-archiving, keyword search, in-chat recall via MCP, memory packages, exports. Semantic search and summaries move to v0.2 |
-| Background saving | **Both, user picks**: by default the MCP server saves chats while Jan/LM Studio is open and catches up when it starts; an optional always-on service is available for people who want it. `chatrecall sync` works any time |
-| Platforms | **macOS, Windows and Linux from v0.1** |
-| Supported apps | Jan and LM Studio in v0.1; Ollama clients later |
+| Background saving | *Replaced 2026-12-16: the app saves its own chats; the always-on service becomes the app's hub.* Before: **Both, user picks**: by default the MCP server saves chats while Jan/LM Studio is open and catches up when it starts; an optional always-on service is available for people who want it. `chatrecall sync` works any time |
+| Platforms | *Changed 2026-12-16:* **macOS first** (the hub), the phone next; Windows and Linux later. Before: macOS, Windows and Linux from v0.1 |
+| Supported apps | *Changed 2026-12-16:* **our own app only**; Jan and LM Studio as a one-time import. Before: Jan and LM Studio in v0.1; Ollama clients later |
 | Name | **ChatRecall** (package and command `chatrecall`). Renamed from LocalRecall to avoid confusion with [mudler/LocalRecall](https://github.com/mudler/LocalRecall); PyPI name free as of 2026-11-17, publish before or at v0.1 to keep it |
 | GitHub repo | **Private until v0.1**, under the owner's personal account (the `ChatRecall` organization name is taken; `chat-recall` is free if one is ever needed). Created with docs only before Phase 1 |
 | Tools and side effects | **Tools only read, unless you turn one on.** Every MCP tool only reads the archive. A tool that changes anything (saving a memory package, writing an export file) is off until the user enables it, so a model can never change anything they haven't allowed (agreed 2026-11-19) |
 | Your data in the code | **Never.** Tests, fixtures and docs use made-up examples, never the owner's chats or what they typed in test chats. Before every commit, the new content is scanned against the real archive (chat titles and message passages, compared without printing them) plus paths, names and emails (agreed 2026-11-19) |
 | Version numbers | **Semantic Versioning, starting at 0.1.** 0.x means "still taking shape": commands, tool names and the settings format may still change. **1.0** comes once they've held steady in real use (likely after v0.2); from then on nothing users rely on breaks without a 2.0. The archive database always upgrades in place, at any version (agreed 2026-11-19) |
-| Model source for semantic search / summaries | **Hybrid**: a small bundled CPU embedding model for semantic search (optional add-on install), and the user's own Jan/LM Studio local server for summaries |
+| Model source for semantic search / summaries | **Hybrid**: a small bundled CPU embedding model for semantic search (optional add-on install), and the app's own model engine for summaries (changed 2026-12-16; before: the user's Jan/LM Studio local server) |
 
 ## v0.1 — Core loop
 
@@ -181,6 +185,12 @@ was pasted as lookups. `tests/test_acceptance.py` keeps the automated half in CI
 a deletion (SQLite rowid reuse); fixed in Phase 6 Step A.
 
 ### Phase 6 — Optional always-on service
+**Re-scoped 2026-12-16 for our own app** (proposed, to confirm): Step D becomes **macOS only**, because the service is the
+app's hub; Windows and Linux service code waits. Step E stays (the app needs a safe home for its memory, and the
+guard rails carry over). Step F changes: instead of "both apps' chats saved with the apps closed, on 3 OSes", the check
+is that **the hub runs on its own on macOS, survives a log-out and restart, and saves nothing twice**. `--usage-log`,
+`--trust-saves` and the MCP server stay as they are until the app plan decides their future.
+
 Agreed 2026-12-01:
 - Step A: deletion fixes (below). Step B: a trial service on macOS, to check access and idle use before building the rest.
   Step C: settings file (JSON). Step D: `chatrecall service`. Step E: choose and move the data folder. Step F: acceptance test
@@ -217,19 +227,16 @@ take over within one round.
   - `chatrecall move PATH` copies the archive safely, verifies the copy, switches over, and only then offers to remove the old one. It asks you to close the chat apps first, so nothing writes mid-move
   - Guard rails: warn about folders synced by iCloud, Dropbox, OneDrive or Google Drive (sync can corrupt a live SQLite database, and would upload your chats); refuse network drives (no WAL support)
 
-**Done when:** chats from both apps are archived with Jan and LM Studio closed and MCP off, on all 3 OSes.
+**Done when** (changed 2026-12-16): the service installs, runs and stops cleanly on macOS, survives a log-out and a restart,
+and only one process saves. Before: chats from both apps are archived with Jan and LM Studio closed and MCP off, on all 3 OSes.
 
-### Phase 7 — Release v0.1.0
-- Full test with the internet off and no plugins installed, on each OS
-- Confirm Jan's and LM Studio's data folders on real Windows and Linux installs (so far only CI fixtures; moved from Phase 0)
-- Check `chatrecall mcp-config` prints the right command for a `pipx` / `uv tool` install (today it prints the Python running it)
-- Re-check the `chatrecall` name is still free on PyPI right before publishing
-- **Model guidance in the README:** name the models tested so far (Jan-v3.5-4B in Jan, Gemma 4 E4B in LM Studio), and put the
-  "help small models remember to look" instruction tip up front, not only in docs/setup.md. Note that it made the difference
-  for Jan's model: Jan-v3.5-4B only searched on natural questions ("what dog breed was I thinking about getting?") after
-  the instruction was added to its assistant
-- README (privacy promises: local-only, no telemetry, user-controlled deletion), CONTRIBUTING, SECURITY, MIT license
-- Install via `pipx` / `uv tool`; publish to GitHub and PyPI
+### Phase 7 — Release v0.1.0 (dropped 2026-12-16)
+A release of ChatRecall as a memory add-on for Jan and LM Studio no longer fits: the first release is the app itself. What
+carries over to the app's own release: a full test with the internet off; the README privacy promises (local-only, no
+telemetry, user-controlled deletion); CONTRIBUTING, SECURITY and the MIT license; and re-checking the `chatrecall` name on PyPI
+if a package is still published. Dropped: checking Jan's and LM Studio's folders on Windows and Linux, `mcp-config` for
+`pipx` / `uv tool` installs, and the README model tips for Jan and LM Studio (the lesson stays: small models need an
+instruction telling them to look things up, so the app's own instructions should say so).
 
 ## v0.2 — Intelligent memory
 - First, check whether v0.1 keyword search is already good enough in real use; that decides how much v0.2 needs
@@ -237,19 +244,32 @@ take over within one round.
   - Weighted blend of keyword (BM25) and meaning scores, with the weights adjustable in settings *(idea from mudler/LocalRecall)*
   - Split very long messages into overlapping chunks before embedding, so meaning isn't lost at chunk boundaries; results still point back to the whole message *(idea from mudler/LocalRecall)*
   - One fixed embedding model; the database records which model made the embeddings, and changing models triggers a re-index
-  - Downloaded at install time, fully offline after that; works even when Jan/LM Studio are closed
-- On-demand summaries using the user's Jan or LM Studio local server
-  - Only available while that server is running; everything else keeps working without it
+  - Downloaded at install time, fully offline after that; works even when no model is loaded
+- On-demand summaries using the app's own model engine
+  - Only available while a model is loaded; everything else keeps working without it
   - In chat, the model the user is talking to can summarize recall results directly, so saved summaries are a convenience, not a requirement
 
-## Proposed — ChatRecall app across devices
-Proposed 2026-12-16, **not agreed yet**. Nothing here starts until it is reviewed and Phase 6 is done.
+## ChatRecall app
+**Direction decided 2026-12-16; the details below are for review.** Nothing in this section starts until the open
+questions in Step 0 are settled.
 
-**Idea:** a small chat app of our own with ChatRecall built in as its memory, working on the Mac and the phone. It is not a
-fork of Jan: forking would mean a Rust/TypeScript rewrite of the memory layer, merging Jan's fast-moving upstream
-forever, two memory systems (Jan has added its own memory notes), and an unsettled license question. The app uses a model
-engine the user already has (llama.cpp, Ollama, or LM Studio's or Jan's local server) and does not ship its own. ChatRecall
-keeps working with Jan and LM Studio as it does today; the app is one more place chats come from.
+**The idea:** a memory-first chat app of our own, with ChatRecall's core inside it, running local models through its own
+model engine, on the Mac first and then the phone. It is not a fork of Jan: a fork would mean rewriting the memory layer
+in Rust/TypeScript, merging a fast-moving upstream forever, and carrying Jan's own memory alongside ours.
+
+### What carries over, and what changes
+Carries over unchanged: the archive and keyword search, recall ranking, memory packages and their approval, local incognito
+mode, deletions that really erase and stay erased, readable copies, exports, the settings file, the one-saver lock and the
+always-on service (which becomes the hub).
+
+Changes:
+- **Chats are written by the app straight into the archive**, as their own source, instead of being read from another app's files
+- **Recall is built in.** The app calls ChatRecall's core directly instead of going through MCP. The model still gets recall as
+  tools, using the same tool definitions and descriptions that were tuned in Phases 3–5
+- **Jan and LM Studio become a one-time import:** the existing importers bring the user's history into the app once; after
+  that ChatRecall stops saving from them (turned off in both apps). The importers stay, but aren't kept up to date with
+  future versions of Jan or LM Studio
+- **The MCP server stays as it is** but isn't developed further until its future is decided (Step 0)
 
 ### How devices work together: the user picks
 One device is the **hub** (normally the Mac, running the Phase 6 service). Every other device picks a mode in its settings:
@@ -266,43 +286,52 @@ switching to Remote offers to erase the device's copy, and switching to Own copy
 ### Ground rules
 - **No cloud, in any mode.** Devices talk directly, on the home network or through a private link the user sets up
   (e.g. Tailscale). No ChatRecall server exists. If a relay is ever offered, it only sees encrypted data
-- **Devices pair explicitly** (a code or QR shown on the hub); an unpaired device gets nothing. Unpairing a device removes
-  its access, and in Own copy mode offers to erase its copy
-- **Sync-ready data from day one**, even though syncing ships last: every chat and memory item records which device made it,
+- **Devices pair explicitly** (a code or QR shown on the hub); an unpaired device gets nothing. Unpairing removes its
+  access, and in Own copy mode offers to erase its copy
+- **Sync-ready data from day one**, even though syncing ships later: every chat and memory item records which device made it,
   changes are kept as a log (added / edited / deleted), and deletions leave a record (as `forgotten_chats` does today), so
   a chat deleted on one device is deleted on all of them and never comes back from a device that was offline
 - **Never sync the database file itself** (iCloud/Dropbox can corrupt a live SQLite file, see Phase 6); devices exchange the change log
 - **Existing promises carry over:** tools only read unless turned on, model saves need approval, incognito chats are never
-  saved or synced, deletions really erase
+  saved or synced, deletions really erase, no telemetry
 - Own copy mode puts all of the user's chats on that device; the app says so plainly when the mode is picked
+- Small models need to be told to look things up (learned in Phases 3–5): the app's own instructions to the model say so
 
-### Possible steps
-- **Step 0 — Decide:** review this section; settle the open questions below
-- **Step 1 — Sync-ready storage:** schema change for device IDs, the change log and deletion records, on the current
-  archive. No sync yet. Useful on its own: the log makes "what changed since…" questions cheap
-- **Step 2 — Mac agent app:** chat window plus built-in memory, on the Phase 6 service, talking to a local model engine.
-  Chats made in it are saved like Jan's and LM Studio's
-- **Step 3 — Remote mode:** pairing, and the phone (or another computer) using the hub over the local network or a private link
-- **Step 4 — Own copy mode, then Automatic:** sync through the change log; a conflict rule (below); re-sync after long offline gaps
-- **Step 5 — Optional on-device model on the phone:** only after a test shows a ~4B model handles recall acceptably on a phone
+### Steps
+- **Step 0 — Decide:** the open questions below
+- **Step 1 — Finish Phase 6 for the hub:** Step D (service install, macOS), Step E (data folder and `move`), Step F (the new check)
+- **Step 2 — Sync-ready storage:** schema change for device IDs, the change log and deletion records, on the current archive.
+  No syncing yet. Useful on its own: the log makes "what changed since…" cheap
+- **Step 3 — The Mac app:** chat window, model engine, recall built in, chats saved into the archive, and the one-time import
+  of Jan and LM Studio history.
+  **Done when:** a new chat in the app can recall an earlier one, including an imported one; deleting a chat in the app
+  really erases it; incognito chats aren't saved; it works with the internet off
+- **Step 4 — Remote mode:** pairing, and the phone (or another computer) using the hub over the home network or a private link
+- **Step 5 — Own copy mode, then Automatic:** sync through the change log, the conflict rule, re-sync after long offline gaps
+- **Step 6 — Optional model on the phone:** only after a test shows a ~4B model handles recall acceptably on a phone
   (speed, battery, heat)
 
-**Done when (for the whole plan):** on a Mac and a phone, a chat saved on one is recallable on the other in every mode the
-user picks; a chat deleted on either is gone on both, including after one was offline; and nothing ever leaves the user's devices.
+**Done when (whole plan):** on a Mac and a phone, a chat saved on one is recallable on the other in every mode the user picks;
+a chat deleted on either is gone on both, including after one was offline; and nothing ever leaves the user's devices.
 
-### Open questions
+### Open questions (Step 0)
+- **Model engine:** llama.cpp built into the app (nothing else to install; we handle model downloads and updates) or Ollama
+  (a separate app the user installs; it handles models, and we only talk to it)
+- **App technology, and the phone:** ChatRecall's core is Python. On the Mac the app can talk to the hub through a local
+  connection, whatever the app is written in. On the phone, Remote mode only needs that connection, but Own copy mode needs
+  the memory logic on the phone itself, which means either a port of the core (e.g. to Swift) or embedding Python. Options:
+  a native app (SwiftUI on Mac and iPhone), a cross-platform toolkit, or a web page the hub serves (no app store, works on
+  any phone's browser, but Remote mode only)
+- **Phone platform first:** iPhone, Android, or the web page
 - **What the agent does:** memory-first chat only (recall and saving), or later also actions (files, reminders, web)? On
   2026-12-12 the answer was "neither for now"; this plan assumes memory-first chat only
-- **Phone platform first:** iPhone, Android, or a web page the hub serves (works on both, no app store, Remote mode only)
-- **App technology:** a native app per platform, or one cross-platform toolkit; and whether the hub's interface is a local web page
 - **Conflict rule** for a memory package edited on two devices while apart: keep both and show them, or newest wins
 - **Which settings follow the user** to every device (incognito marker, tool switches) and which stay per device (mode, data folder)
+- **The MCP server's future:** keep it so other apps that speak MCP can still reach the memory, or retire it
 - **Audience:** a tool for the owner, or something others install; it decides how much polish, packaging and support it needs
-- **Relationship to Jan and LM Studio:** keep supporting them as first-class sources (assumed), or let the app become the main place to chat
 
 ## Later
-- Ollama clients (starting with ones that save their own chat history)
 - Optional encryption at rest
-- Optional GUI (a small local window or page). Ideas saved for it:
-  - An on/off **incognito toggle** per chat (the same setting as the title marker), plus a `chatrecall incognito ID` command
-  - The "know where your data is" view: paths, sizes, chats per app, open-folder button
+- Ideas saved for the app's interface:
+  - An on/off **incognito toggle** per chat (the same setting as the title marker)
+  - The "know where your data is" view: paths, sizes, chats per source, open-folder button
