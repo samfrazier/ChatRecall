@@ -9,6 +9,7 @@ Steps A–C are done; the rest of Phase 6 is re-scoped for the app and Phase 7 i
 
 | Topic | Decision |
 |---|---|
+| Model engine | **llama.cpp, built into the app; no other engine** (decided 2026-12-16). The app ships llama.cpp's `llama-server` and starts it itself, so nothing else needs installing, and the same engine can later run on the phone. No Ollama or other "bring your own engine" option. **Later: bring your own model**, i.e. load any compatible model file (GGUF) from disk or Hugging Face, not only the app's list |
 | Direction | **Our own chat app, with ChatRecall as its memory** (decided 2026-12-16). Jan and LM Studio are no longer used: their chats are imported once into the app, and ChatRecall stops saving from them in the background. Not a fork of Jan |
 | v0.1 scope | **Core loop first**: auto-archiving, keyword search, in-chat recall via MCP, memory packages, exports. Semantic search and summaries move to v0.2 |
 | Background saving | *Replaced 2026-12-16: the app saves its own chats; the always-on service becomes the app's hub.* Before: **Both, user picks**: by default the MCP server saves chats while Jan/LM Studio is open and catches up when it starts; an optional always-on service is available for people who want it. `chatrecall sync` works any time |
@@ -302,21 +303,24 @@ switching to Remote offers to erase the device's copy, and switching to Own copy
 - **Step 1 — Finish Phase 6 for the hub:** Step D (service install, macOS), Step E (data folder and `move`), Step F (the new check)
 - **Step 2 — Sync-ready storage:** schema change for device IDs, the change log and deletion records, on the current archive.
   No syncing yet. Useful on its own: the log makes "what changed since…" cheap
-- **Step 3 — The Mac app:** chat window, model engine, recall built in, chats saved into the archive, and the one-time import
-  of Jan and LM Studio history.
+- **Step 3 — The Mac app:** chat window, the bundled llama.cpp engine (started and stopped by the app), a small model manager
+  (a short list of tested models, downloads from Hugging Face only when the user asks, a check that a model fits in
+  memory), recall built in, chats saved into the archive, and the one-time import of Jan and LM Studio history. The app
+  talks to the engine only through its OpenAI-style chat API, so engine updates stay contained.
   **Done when:** a new chat in the app can recall an earlier one, including an imported one; deleting a chat in the app
   really erases it; incognito chats aren't saved; it works with the internet off
 - **Step 4 — Remote mode:** pairing, and the phone (or another computer) using the hub over the home network or a private link
 - **Step 5 — Own copy mode, then Automatic:** sync through the change log, the conflict rule, re-sync after long offline gaps
-- **Step 6 — Optional model on the phone:** only after a test shows a ~4B model handles recall acceptably on a phone
+- **Later — bring your own model:** load any compatible GGUF model from disk or Hugging Face, with a warning that untested
+  models may be worse at recall
+- **Step 6 — Optional model on the phone (llama.cpp there too):** only after a test shows a ~4B model handles recall acceptably on a phone
   (speed, battery, heat)
 
 **Done when (whole plan):** on a Mac and a phone, a chat saved on one is recallable on the other in every mode the user picks;
 a chat deleted on either is gone on both, including after one was offline; and nothing ever leaves the user's devices.
 
 ### Open questions (Step 0)
-- **Model engine:** llama.cpp built into the app (nothing else to install; we handle model downloads and updates) or Ollama
-  (a separate app the user installs; it handles models, and we only talk to it)
+- ~~Model engine~~ — decided 2026-12-16: llama.cpp built in, no other engine (see Decisions)
 - **App technology, and the phone:** ChatRecall's core is Python. On the Mac the app can talk to the hub through a local
   connection, whatever the app is written in. On the phone, Remote mode only needs that connection, but Own copy mode needs
   the memory logic on the phone itself, which means either a port of the core (e.g. to Swift) or embedding Python. Options:
