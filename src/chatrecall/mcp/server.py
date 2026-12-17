@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import sqlite3
 import sys
 import threading
 import time
@@ -16,6 +15,7 @@ from typing import Any
 
 from chatrecall import __version__, copies
 from chatrecall.core import Archive, open_database
+from chatrecall.core.database import Connection
 from chatrecall.core.lock import SaverLock, lock_path
 from chatrecall.importers import apps
 from chatrecall.mcp import tools
@@ -90,7 +90,7 @@ class UsageLog:
 
 
 def build_server(
-    conn_factory: Callable[[], sqlite3.Connection],
+    conn_factory: Callable[[], Connection],
     *,
     enabled: Sequence[str] = tools.ALL_TOOLS,
     usage_log: UsageLog | None = None,
@@ -262,7 +262,7 @@ class Saver(threading.Thread):
                 s["messages_added"],
             )
 
-    def _refresh_copies(self, conn: sqlite3.Connection) -> None:
+    def _refresh_copies(self, conn: Connection) -> None:
         """Readable copies, if the user turned them on (`chatrecall copies on`)."""
         try:
             done = copies.refresh(conn, copies.folder_for(Path(self.db_path)))

@@ -59,10 +59,17 @@ changed. Chats you delete in an app stay in the archive, marked as deleted in th
 
 ## Development
 
+The core is being ported to Rust (`crates/`), so building ChatRecall needs the Rust toolchain
+([rustup](https://rustup.rs)). The Rust core is built into the package as `chatrecall._core`, and it owns every
+connection to the archive: Python's `sqlite3` never opens it.
+
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # builds the Rust core too
+.venv/bin/maturin develop                                    # rebuild after changing Rust code
 .venv/bin/pytest
+cargo test --workspace
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
+cargo fmt --all --check && cargo clippy --all-targets -- -D warnings
 .venv/bin/python scripts/check_real_jan.py        # optional: check against your real Jan chats (counts only)
 .venv/bin/python scripts/check_real_lmstudio.py   # optional: the same for LM Studio
 ```

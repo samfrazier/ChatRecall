@@ -13,11 +13,11 @@ Chats in local incognito mode are never returned.
 from __future__ import annotations
 
 import re
-import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
 from chatrecall.core import SearchHit, search
+from chatrecall.core.database import Connection
 from chatrecall.export import app_name
 
 # Tools whose use makes a chat a "lookup chat" (its answers repeat other chats). Not recall_info.
@@ -70,7 +70,7 @@ def _imitation_sql() -> tuple[str, list[str]]:
 PACKAGE_HEADER = "# Memory package: "
 
 
-def lookup_chat_ids(conn: sqlite3.Connection, ids: set[int] | None = None) -> set[int]:
+def lookup_chat_ids(conn: Connection, ids: set[int] | None = None) -> set[int]:
     """Which of these chats (or all, if ``ids`` is None) are lookup chats: a reply called one of
     ChatRecall's recall tools or imitated such a call in its text, or a memory package was pasted in.
 
@@ -104,7 +104,7 @@ def lookup_chat_ids(conn: sqlite3.Connection, ids: set[int] | None = None) -> se
     return {r[0] for r in conn.execute(sql, params)}
 
 
-def current_chat_ids(conn: sqlite3.Connection, since: int) -> set[int]:
+def current_chat_ids(conn: Connection, since: int) -> set[int]:
     """Chats that are probably being asked in right now. The apps save the question before the model calls
     a tool, and Jan titles a new chat after it, so "give me my garden chat" would otherwise find itself.
 
@@ -124,7 +124,7 @@ def current_chat_ids(conn: sqlite3.Connection, since: int) -> set[int]:
     return {r[0] for r in rows}
 
 
-def chat_word_counts(conn: sqlite3.Connection, words: list[str], chat_ids: set[int]) -> dict[int, int]:
+def chat_word_counts(conn: Connection, words: list[str], chat_ids: set[int]) -> dict[int, int]:
     """How many of ``words`` each chat contains anywhere in its current messages (with the same word
     matching as search, so "clocks" counts for "clock")."""
     counts = dict.fromkeys(chat_ids, 0)
@@ -166,7 +166,7 @@ class Ranked:
 
 
 def rank(
-    conn: sqlite3.Connection,
+    conn: Connection,
     query: str,
     *,
     limit: int,

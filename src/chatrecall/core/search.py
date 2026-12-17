@@ -9,9 +9,9 @@ contain more of the words, and rarer words, higher).
 from __future__ import annotations
 
 import re
-import sqlite3
 from dataclasses import dataclass
 
+from chatrecall.core.database import Connection
 from chatrecall.core.models import INCOGNITO_SQL
 
 _PHRASE_OR_WORD = re.compile(r'"([^"]+)"|(\w+)', re.UNICODE)
@@ -50,7 +50,7 @@ def build_match_query(text: str, *, any_words: bool = False) -> str | None:
 
 
 def search(
-    conn: sqlite3.Connection,
+    conn: Connection,
     text: str,
     *,
     source: str | None = None,

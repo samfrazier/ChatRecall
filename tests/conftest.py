@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import sqlite3
 
 import pytest
 
@@ -31,6 +32,21 @@ def isolated_home(tmp_path_factory, monkeypatch):
         monkeypatch.setenv(var, str(home / var.lower()))
     monkeypatch.setenv("CHATRECALL_HOME", str(home / "chatrecall"))
     return home
+
+
+@pytest.fixture(autouse=True)
+def no_python_sqlite(monkeypatch):
+    """Python's own sqlite3 must never open a database: every connection goes through the Rust core's SQLite.
+
+    Two SQLite copies in one process release each other's file locks (ROADMAP, R0 results), so a stray
+    ``sqlite3.connect`` anywhere would be a real risk to the archive. Its exception classes are still fine.
+    """
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("Python's sqlite3 opened a database; use chatrecall.core.database instead")
+
+    monkeypatch.setattr(sqlite3, "connect", refuse)
+    monkeypatch.setattr(sqlite3.dbapi2, "connect", refuse)
 
 
 @pytest.fixture

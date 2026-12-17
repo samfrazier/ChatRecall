@@ -50,7 +50,7 @@ def test_failed_migration_leaves_database_untouched(db_path, monkeypatch):
     monkeypatch.setattr(database, "SCHEMA_VERSION", 1)
     with pytest.raises(sqlite3.Error):
         open_database(db_path)
-    raw = sqlite3.connect(db_path)
+    raw = database.connect(db_path)
     assert raw.execute("PRAGMA user_version").fetchone()[0] == 0
     assert "half_done" not in tables(raw)
     raw.close()
@@ -131,3 +131,99 @@ def test_v4_splits_underscored_package_names(db_path, monkeypatch):
     conn = open_database(db_path)
     assert conn.execute("SELECT key FROM memory_items").fetchone()[0] == "a b c"
     conn.close()
+
+
+# ---------------------------------------------------------------------------------------------- Rust core
+def test_python_sqlite_is_refused_in_tests():
+    """The guard in conftest is active, so the whole suite runs without Python's sqlite3 opening anything."""
+    with pytest.raises(AssertionError, match="Python's sqlite3"):
+        sqlite3.connect(":memory:")
+
+
+def test_the_core_bundles_sqlite_with_fts5():
+    from chatrecall import _core
+
+    major, minor, _ = (int(x) for x in _core.sqlite_version().split("."))
+    assert (major, minor) >= (3, 45)
+    conn = open_database(":memory:")
+    conn.execute("CREATE VIRTUAL TABLE temp.t USING fts5(x)")  # would fail without FTS5
+    conn.close()
+
+
+def test_a_write_lock_survives_another_connection_opening_and_closing(db_path):
+    """R0 found that two SQLite copies in one process drop each other's locks. With one copy, they hold."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    conn = open_database(db_path)
+    conn.execute("BEGIN IMMEDIATE")
+    other = database.connect(db_path)  # opened and closed in the same process, while the write is open
+    other.execute("SELECT COUNT(*) FROM conversations").fetchone()
+    other.close()
+    probe = (
+        "import sys\n"
+        "from chatrecall.core import database\n"
+        "c = database.connect(sys.argv[1])\n"
+        "c.execute('PRAGMA busy_timeout = 0')\n"
+        "try:\n"
+        "    c.execute('BEGIN IMMEDIATE')\n"
+        "    print('GOT')\n"
+        "except Exception as e:\n"
+        "    print('BLOCKED', type(e).__name__)\n"
+    )
+    src = str(Path(__file__).resolve().parent.parent / "src")
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    out = subprocess.run([sys.executable, "-c", probe, str(db_path)], capture_output=True, text=True, env=env)
+    assert out.stdout.strip() == "BLOCKED OperationalError", out.stdout + out.stderr
+    conn.execute("ROLLBACK")
+    conn.close()
+
+
+def test_connection_behaves_like_sqlite3(db_path):
+    conn = open_database(db_path)
+    cur = conn.execute(
+        "INSERT INTO conversations (source, source_id, title, first_seen_at, last_synced_at) VALUES (?, ?, ?, 0, 0)",
+        ("jan", "a", "Hello"),
+    )
+    assert cur.rowcount == 1 and cur.lastrowid == 1
+    row = conn.execute("SELECT id, source, title AS Title FROM conversations").fetchone()
+    assert row[0] == 1 and row[-1] == "Hello" and row["title"] == "Hello" and row["SOURCE"] == "jan"
+    assert row.keys() == ["id", "source", "Title"] and dict(row) == {
+        "id": 1,
+        "source": "jan",
+        "Title": "Hello",
+    }
+    assert tuple(row) == (1, "jan", "Hello") and row[1:] == ("jan", "Hello") and len(row) == 3
+    with pytest.raises(IndexError):
+        row["missing"]
+    assert conn.execute("SELECT 1 WHERE 0").fetchone() is None
+    assert conn.execute("SELECT ?, ?, ?, ?", (None, 1.5, b"\x00", True)).fetchone()[:] == (
+        None,
+        1.5,
+        b"\x00",
+        1,
+    )
+    assert [r[0] for r in conn.execute("SELECT value FROM json_each('[1,2,3]')")] == [1, 2, 3]
+    assert conn.execute("SELECT :a + :b", {"a": 2, "b": 3}).fetchone()[0] == 5
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO conversations (source, source_id, first_seen_at, last_synced_at) VALUES ('jan', 'a', 0, 0)"
+        )
+    with pytest.raises(sqlite3.OperationalError):
+        conn.execute("SELEKT 1")
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT ?", (1, 2))
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1; SELECT 2")
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT ?", (object(),))
+    assert not conn.in_transaction
+    conn.execute("BEGIN")
+    assert conn.in_transaction
+    conn.execute("ROLLBACK")
+    conn.close()
+    conn.close()  # twice is fine
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        conn.execute("SELECT 1")
