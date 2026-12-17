@@ -28,13 +28,18 @@ def _stub():
                     members.add(item.target.id)
                 elif isinstance(item, ast.FunctionDef):
                     if item.name == "__init__":
-                        init = [a.arg for a in [*item.args.posonlyargs, *item.args.args][1:]]
+                        init = [
+                            a.arg
+                            for a in [*item.args.posonlyargs, *item.args.args, *item.args.kwonlyargs][1:]
+                        ]
                     elif not item.name.startswith("__"):
                         members.add(item.name)
             classes[node.name] = (members, init)
             names.add(node.name)
         elif isinstance(node, ast.FunctionDef):
-            functions[node.name] = [a.arg for a in [*node.args.posonlyargs, *node.args.args]]
+            functions[node.name] = [
+                a.arg for a in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+            ]
             names.add(node.name)
         elif isinstance(node, ast.AnnAssign):
             names.add(node.target.id)

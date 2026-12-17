@@ -267,3 +267,22 @@ def archive_record_sync_run(
     conn: Connection, source: str, started_at: int, finished_at: int, summary: dict[str, Any]
 ) -> None: ...
 def archive_last_sync_runs(conn: Connection) -> dict[str, SyncRun]: ...
+
+# ---------------------------------------------------------------------------------------------- search (R3)
+def build_match_query(text: str, *, any_words: bool = False) -> str | None: ...
+def words(text: str) -> list[str]: ...
+def search(
+    conn: Connection,
+    text: str,
+    *,
+    source: str | None = None,
+    conversation_id: int | None = None,
+    include_superseded: bool = False,
+    include_thinking: bool = False,
+    any_words: bool = False,
+    snippet_words: int = 16,
+    marks: tuple[str, str] = ("[", "]"),
+    created_before: int | None = None,
+    exclude_incognito: bool = False,
+    limit: int = 20,
+) -> list[SearchHit]: ...
