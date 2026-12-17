@@ -16,6 +16,7 @@ from typing import Any
 
 from chatrecall import __version__, copies
 from chatrecall.core import Archive, open_database
+from chatrecall.core.lock import SaverLock, lock_path
 from chatrecall.importers import apps
 from chatrecall.mcp import tools
 from chatrecall.mcp.protocol import Server, ToolError
@@ -169,8 +170,10 @@ class Saver(threading.Thread):
 
     Catches up once at start, then checks every ``interval`` seconds. Unchanged chats are skipped by
     their file fingerprints, so a check of hundreds of chats takes milliseconds. Uses its own database
-    connection; SQLite's WAL mode lets tool calls read while it writes, and several servers (one per
-    chat app) can share the archive.
+    connection; SQLite's WAL mode lets tool calls read while it writes.
+
+    Several servers (one per chat app) and the service can share the archive, but only the one holding
+    the saver lock saves; the others skip saving each round until the holder stops, then take over.
     """
 
     def __init__(
@@ -189,6 +192,8 @@ class Saver(threading.Thread):
         self.mirror_deletions = mirror_deletions
         self.stop_event = threading.Event()
         self.rounds = 0  # completed checks, for tests and status
+        self.lock = SaverLock(lock_path(db_path))
+        self._waiting_reported = False
 
     def run(self) -> None:
         try:
@@ -200,6 +205,10 @@ class Saver(threading.Thread):
             archive = Archive(conn)
             missing: set[str] = set()  # apps already reported as not found
             while not self.stop_event.is_set():
+                if not self._have_lock():
+                    self.rounds += 1
+                    self.stop_event.wait(self.interval)
+                    continue
                 for found in apps.locate(self.overrides):
                     label = found.app.label
                     if found.data_dir is None:
@@ -213,7 +222,28 @@ class Saver(threading.Thread):
                 self.rounds += 1
                 self.stop_event.wait(self.interval)
         finally:
+            self.lock.release()
             conn.close()
+
+    def _have_lock(self) -> bool:
+        if self.lock.held:
+            return True
+        try:
+            got = self.lock.try_acquire()
+        except OSError:
+            log.exception("couldn't use the saver lock; will retry")
+            return False
+        if got:
+            if self._waiting_reported:
+                log.info("the other ChatRecall stopped saving; this one saves now")
+            self._waiting_reported = False
+            return True
+        if not self._waiting_reported:
+            log.info(
+                "another ChatRecall is already saving chats; this one answers tools and takes over if it stops"
+            )
+            self._waiting_reported = True
+        return False
 
     def _sync(self, archive: Archive, app: apps.App, data_dir: Path) -> None:
         try:

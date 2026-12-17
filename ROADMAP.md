@@ -201,6 +201,14 @@ copy rewritten every round. Also seen: an app starts its MCP server briefly whil
 that server saves too (harmless today; the Step C lock decides who saves). To decide in Step D: a longer default interval
 for the service (most idle use is the 5-second check).
 
+**Step C (2026-12-16), built:** `settings.json` in a fixed per-OS place (on Linux the XDG config folder),
+versioned so later settings fit in without breaking older files. `chatrecall config show / set / unset`. Every
+command, MCP server and the service decide values in the agreed order. A damaged file stops ChatRecall with a
+message and is never rewritten; unknown keys are kept; a file from a newer version is read but not rewritten.
+The data folder can be read from the file, but `config set data-folder` waits for Step E (`move`). One saver at a
+time: an OS file lock (`saver.lock`, released by the OS even after a crash); the others keep answering tools and
+take over within one round.
+
 - `chatrecall service install / uninstall / status` using each OS's native mechanism (launchd, Windows startup task, systemd user service)
 - Low idle resource use; only changed files get processed
 - **Choose where your data lives** (part three of three; needs the settings file this phase introduces):

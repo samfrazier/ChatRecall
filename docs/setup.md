@@ -139,6 +139,38 @@ Add these to the arguments after `mcp`, one per box:
 
 `--db PATH` (a different archive) goes **before** `mcp`, e.g. `-m`, `chatrecall`, `--db`, `/path/to.db`, `mcp`.
 
+### Settings that apply everywhere
+
+Instead of repeating options in each app, you can save them once. Every command, both apps' MCP servers
+and the background service read the same settings file:
+
+```bash
+chatrecall config show                      # each setting, its value and where it comes from
+chatrecall config set interval 10
+chatrecall config set mirror-deletions on
+chatrecall config set jan-folder "/path/to/Jan/data"
+chatrecall config unset interval            # back to the default
+```
+
+An option in an app's arguments still wins over the settings file. The order is: the option, then (for the
+data folder) the `CHATRECALL_HOME` environment variable, then the settings file, then the default.
+`--mirror-deletions` can only turn mirroring on; to turn it off, leave the option out and set
+`mirror-deletions off`. Which tools an app offers, and `--trust-saves`, stay in each app's own settings.
+
+ChatRecall reads its settings when it starts, so restart it in your chat apps (turn it off and on in the
+app's MCP settings) after a change. The data folder can't be changed with `config set` yet; moving the
+archive safely comes in a later update.
+
+The file is `settings.json` in ChatRecall's folder (macOS: `~/Library/Application Support/ChatRecall`,
+Windows: `%LOCALAPPDATA%\ChatRecall`, Linux: `~/.config/chatrecall`). If it gets damaged, ChatRecall stops
+with a message naming the file and never overwrites it: fix it, or delete it to go back to the defaults.
+
+### Only one ChatRecall saves at a time
+
+With ChatRecall on in both Jan and LM Studio (and perhaps the service running), each one answers its own
+app's questions, but only one of them saves chats. The others take over within a few seconds if it stops.
+This uses a small `saver.lock` file in the data folder, which is safe to leave alone.
+
 ## Memory packages
 
 A memory package is the most relevant parts of your saved chats on one topic, grouped by chat and kept
