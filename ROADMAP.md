@@ -284,7 +284,7 @@ lock), the memory logic (recall ranking, packages, context, readable copies, exp
 descriptions. **What stays in Python, for now:** the Jan and LM Studio importers (a one-time import, Mac only), the CLI and
 the MCP server, which call the Rust core during the port. Their future is decided with the app (Step 0).
 
-**How:** a Rust crate, `chatrecall-core`, built as a Python module with PyO3/maturin. One module at a time is rewritten in
+**How:** a Rust crate, `chatrecall-core`, built as a Python module with PyO3/maturin. (R0 found that this needs one SQLite copy per process; see R0 results.) One module at a time is rewritten in
 Rust, the Python module becomes a thin wrapper around it, and **the existing Python tests must pass unchanged** (only tests
 of private helpers may move into Rust's own tests). Then the Python version of that module is deleted, so two working
 copies of the same logic never live longer than one step. Bindings for Swift and Kotlin (UniFFI) come when the phone does.
@@ -306,6 +306,31 @@ copies of the same logic never live longer than one step. Bindings for Swift and
   the results and their order match (Python uses SQLite 3.54.1 today); `maturin develop` working with the editable
   install and pytest; and a build of the crate for the iPhone (`aarch64-apple-ios`), to prove the phone path on day one.
   **Done when:** all three work, or what doesn't is known and has a plan
+  **R0 results (2026-12-16): passed, with one finding that changes how the port runs.**
+  - Rust 1.100.1 installed with rustup (in `~/.cargo`; shell profile left unchanged). `maturin` 1.16 added to the venv
+  - **Search matches exactly.** The same full-text search through `rusqlite` (its own SQLite 3.55.0) gave identical
+    results, order, scores and snippets to Python (SQLite 3.54.1): 360 runs on a made-up archive with tricky text
+    (accents, decomposed accents, CJK, Arabic, Cyrillic, emoji, ligatures, stemming, FTS operators typed as words,
+    stray quotes), and 185 runs / 3,160 hits on a temporary copy of the real archive (only counts compared; copy deleted)
+  - **One porting rule found:** Rust's `\w` isn't Python's. Using `[\p{L}\p{N}_]` instead matches Python for every
+    character Python 3.13 knows (Unicode 15.1); it differs only for ~4,400 characters added in newer Unicode versions,
+    which Python will pick up too when it updates. Without this, queries like `x²` or `½` found nothing
+  - **The iPhone build works:** SQLite with FTS5 and the Unicode regex compile for the iPhone and its simulator
+    (`aarch64-apple-ios`, `aarch64-apple-ios-sim`); not yet run inside an iPhone app
+  - **A Rust module loads next to the editable install** and Python calls it (`maturin develop`, abi3 for Python 3.11+)
+  - **Finding: two copies of SQLite in one process break locking.** With Python holding a write transaction, a Rust
+    module using its own bundled SQLite opened and closed the archive, which silently released Python's lock: another
+    process then got the write lock too (shown in a test). Two writers at once can corrupt the archive, and ChatRecall
+    runs several processes. So Python and Rust must never use **different** SQLite copies on the archive in one process.
+    Two fixes, both shown or sized in R0:
+    - **A. Rust links Python's own SQLite** (tested on this Mac: Homebrew's library; the lock held). Smallest change, but
+      tied to how each Python is built: fragile on Windows and in CI, and the end-state app uses a bundled SQLite anyway
+    - **B. Rust owns every connection from R1.** `open_database` returns a Rust connection with the small part of the
+      sqlite3 API ChatRecall uses (`execute`, rows by name and index, `fetchone`/`fetchall`, `executescript`,
+      `in_transaction`, `close`; autocommit with explicit `BEGIN`, which keeps it simple). Python's sqlite3 never opens the
+      archive again, every OS uses the same bundled SQLite as the final app, and the modules on top port as planned
+    - **To decide before R1** (recommended: B)
+
 - **R1 — Database and models:** opening, creating and upgrading the archive, the schema, the data types
 - **R2 — Archive:** saving chats, revisions, deletions (`forgotten_chats`, secure erase, ID never reused), restore
 - **R3 — Search:** building the full-text query and the search itself
