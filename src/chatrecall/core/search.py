@@ -9,8 +9,8 @@ contain more of the words, and rarer words, higher).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 
+from chatrecall import _core
 from chatrecall.core.database import Connection
 from chatrecall.core.models import INCOGNITO_SQL
 
@@ -18,22 +18,8 @@ _PHRASE_OR_WORD = re.compile(r'"([^"]+)"|(\w+)', re.UNICODE)
 _WORD = re.compile(r"\w+", re.UNICODE)
 
 
-@dataclass(frozen=True)
-class SearchHit:
-    message_id: int
-    conversation_id: int
-    source: str
-    source_id: str
-    conversation_title: str | None
-    key: str
-    revision: int
-    position: int
-    role: str
-    snippet: str
-    score: float  # higher is more relevant
-    is_current: bool
-    created_at: int | None
-    chat_time: int | None = None  # the chat's last activity (or start): a date for messages without one
+# One search result (defined in the Rust core).
+SearchHit = _core.SearchHit
 
 
 def build_match_query(text: str, *, any_words: bool = False) -> str | None:

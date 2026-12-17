@@ -4,6 +4,9 @@
 //! connection to the archive is opened here, with the SQLite bundled into this crate: two different
 //! SQLite copies in one process release each other's file locks, so nothing else may open the archive.
 
+pub mod archive;
 pub mod database;
+pub mod json;
+pub mod models;
 
 pub use rusqlite;

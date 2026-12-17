@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 rusqlite.workspace = true
+sha2 = "0.11.3"
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from chatrecall.core import MessageIn
@@ -178,21 +180,17 @@ def test_unknown_role_is_rejected():
         MessageIn("0", 0, "narrator", "text")
 
 
-def test_failed_sync_leaves_archive_unchanged(archive, monkeypatch):
+def test_failed_sync_leaves_archive_unchanged(archive):
     archive.sync_conversation(conv(), msgs("a"))
-    calls = {"n": 0}
-    real_insert = archive._insert
-
-    def failing_insert(*args, **kwargs):
-        calls["n"] += 1
-        if calls["n"] == 2:
-            raise RuntimeError("disk full")
-        return real_insert(*args, **kwargs)
-
-    monkeypatch.setattr(archive, "_insert", failing_insert)
-    with pytest.raises(RuntimeError):
+    # A failure in the middle of a sync (here the third message, after the second was written): nothing of
+    # it may stay. Injected with a temporary trigger, since the archive's insides are in Rust now.
+    archive.conn.execute(
+        "CREATE TEMP TRIGGER fail_once BEFORE INSERT ON messages WHEN new.content = 'c'"
+        " BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="disk full"):
         archive.sync_conversation(conv(), msgs("a", "b", "c"))
-    monkeypatch.undo()
+    archive.conn.execute("DROP TRIGGER temp.fail_once")
     assert archive.stats() == {
         "conversations": 1,
         "messages": 1,
