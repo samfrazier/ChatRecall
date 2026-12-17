@@ -9,6 +9,7 @@ Steps A–C are done; the rest of Phase 6 is re-scoped for the app and Phase 7 i
 
 | Topic | Decision |
 |---|---|
+| Core language | **Rust** (decided 2026-12-16), so one core runs on the Mac, the phone (Own copy mode, a model on the phone) and later Android. Ported **before** the app is built, module by module behind the existing Python tests (see [Porting the core to Rust](#porting-the-core-to-rust)). The database file and schema don't change |
 | Model engine | **llama.cpp, built into the app; no other engine** (decided 2026-12-16). The app ships llama.cpp's `llama-server` and starts it itself, so nothing else needs installing, and the same engine can later run on the phone. No Ollama or other "bring your own engine" option. **Later: bring your own model**, i.e. load any compatible model file (GGUF) from disk or Hugging Face, not only the app's list |
 | Direction | **Our own chat app, with ChatRecall as its memory** (decided 2026-12-16). Jan and LM Studio are no longer used: their chats are imported once into the app, and ChatRecall stops saving from them in the background. Not a fork of Jan |
 | v0.1 scope | **Core loop first**: auto-archiving, keyword search, in-chat recall via MCP, memory packages, exports. Semantic search and summaries move to v0.2 |
@@ -186,6 +187,9 @@ was pasted as lookups. `tests/test_acceptance.py` keeps the automated half in CI
 a deletion (SQLite rowid reuse); fixed in Phase 6 Step A.
 
 ### Phase 6 — Optional always-on service
+**Paused 2026-12-16 after Step C**, because the core moves to Rust: Steps D–F are built in Rust after the port, as part of
+the hub, instead of being built in Python and ported. Steps A–C (Python) are done and are ported with the rest.
+
 **Re-scoped 2026-12-16 for our own app** (proposed, to confirm): Step D becomes **macOS only**, because the service is the
 app's hub; Windows and Linux service code waits. Step E stays (the app needs a safe home for its memory, and the
 guard rails carry over). Step F changes: instead of "both apps' chats saved with the apps closed, on 3 OSes", the check
@@ -272,6 +276,49 @@ Changes:
   future versions of Jan or LM Studio
 - **The MCP server stays as it is** but isn't developed further until its future is decided (Step 0)
 
+### Porting the core to Rust
+Decided 2026-12-16; **this plan is for review**, and the port starts only on the go-ahead.
+
+**What gets ported** (about 3,000 lines of Python): the core (database and schema upgrades, archive, search, settings,
+lock), the memory logic (recall ranking, packages, context, readable copies, export) and the tool definitions and
+descriptions. **What stays in Python, for now:** the Jan and LM Studio importers (a one-time import, Mac only), the CLI and
+the MCP server, which call the Rust core during the port. Their future is decided with the app (Step 0).
+
+**How:** a Rust crate, `chatrecall-core`, built as a Python module with PyO3/maturin. One module at a time is rewritten in
+Rust, the Python module becomes a thin wrapper around it, and **the existing Python tests must pass unchanged** (only tests
+of private helpers may move into Rust's own tests). Then the Python version of that module is deleted, so two working
+copies of the same logic never live longer than one step. Bindings for Swift and Kotlin (UniFFI) come when the phone does.
+
+**Ground rules for the port**
+- **No behaviour changes during the port.** Fixes and features wait, or happen in Rust after their module is ported; a
+  bug found in the Python version is fixed in both only if it can't wait
+- **The archive file stays the same:** same schema (v6), same upgrades, and a newer archive is still refused cleanly.
+  The user's real archive is backed up before the first run of Rust code against it
+- **Same promises:** deletions really erase (secure delete, no leftovers), deleted chats stay deleted and their IDs are never
+  reused, incognito chats are left out of recall, nothing is logged that holds chat text
+- **CI builds and tests the Rust core on macOS, Windows and Linux**, as it does for Python today (cheap to keep, and Windows
+  and Linux may matter again later)
+- The data scan runs before every commit, Rust files included
+
+**Port steps**
+- **R0 — Spike (no product code):** install the Rust toolchain (rustup, on the go-ahead); a tiny crate that opens a copy of
+  a test archive through `rusqlite` (with SQLite and FTS5 built in) and runs the same full-text search as Python, to check
+  the results and their order match (Python uses SQLite 3.54.1 today); `maturin develop` working with the editable
+  install and pytest; and a build of the crate for the iPhone (`aarch64-apple-ios`), to prove the phone path on day one.
+  **Done when:** all three work, or what doesn't is known and has a plan
+- **R1 — Database and models:** opening, creating and upgrading the archive, the schema, the data types
+- **R2 — Archive:** saving chats, revisions, deletions (`forgotten_chats`, secure erase, ID never reused), restore
+- **R3 — Search:** building the full-text query and the search itself
+- **R4 — Memory logic:** recall ranking, lookup and incognito rules, context packages, saved packages
+- **R5 — Files:** readable copies and export
+- **R6 — Settings and the saver lock**
+- **R7 — Tool definitions:** the tools' names, descriptions and results, as data the app and the MCP server both use
+- **R8 — Check:** the whole test suite on the Rust core on all 3 OSes; the Python CLI and MCP server run on it against a
+  copy of the real archive; idle CPU and memory no worse than the Python service
+
+**Done when:** every module above runs in Rust, all tests pass on all 3 OSes, the Python versions are gone, and the core
+builds for the iPhone.
+
 ### How devices work together: the user picks
 One device is the **hub** (normally the Mac, running the Phase 6 service). Every other device picks a mode in its settings:
 
@@ -300,10 +347,12 @@ switching to Remote offers to erase the device's copy, and switching to Own copy
 
 ### Steps
 - **Step 0 — Decide:** the open questions below
-- **Step 1 — Finish Phase 6 for the hub:** Step D (service install, macOS), Step E (data folder and `move`), Step F (the new check)
+- **Port — the core to Rust:** steps R0–R8 above
+- **Step 1 — Finish Phase 6 for the hub, in Rust:** Step D (service install, macOS), Step E (data folder and `move`), Step F (the new check)
 - **Step 2 — Sync-ready storage:** schema change for device IDs, the change log and deletion records, on the current archive.
   No syncing yet. Useful on its own: the log makes "what changed since…" cheap
-- **Step 3 — The Mac app:** chat window, the bundled llama.cpp engine (started and stopped by the app), a small model manager
+- **Step 3 — The Mac app:** screens built with Tauri 2 (proposed: web-tech screens around the Rust core, which also run on
+  phones and can be served to a phone's browser for Remote mode), chat window, the bundled llama.cpp engine (started and stopped by the app), a small model manager
   (a short list of tested models, downloads from Hugging Face only when the user asks, a check that a model fits in
   memory), recall built in, chats saved into the archive, and the one-time import of Jan and LM Studio history. The app
   talks to the engine only through its OpenAI-style chat API, so engine updates stay contained.
@@ -321,11 +370,9 @@ a chat deleted on either is gone on both, including after one was offline; and n
 
 ### Open questions (Step 0)
 - ~~Model engine~~ — decided 2026-12-16: llama.cpp built in, no other engine (see Decisions)
-- **App technology, and the phone:** ChatRecall's core is Python. On the Mac the app can talk to the hub through a local
-  connection, whatever the app is written in. On the phone, Remote mode only needs that connection, but Own copy mode needs
-  the memory logic on the phone itself, which means either a port of the core (e.g. to Swift) or embedding Python. Options:
-  a native app (SwiftUI on Mac and iPhone), a cross-platform toolkit, or a web page the hub serves (no app store, works on
-  any phone's browser, but Remote mode only)
+- ~~Core language~~ — decided 2026-12-16: Rust, ported first (see Decisions)
+- **Screens:** Tauri 2 (proposed; web-tech screens on Mac, iPhone and Android around the Rust core) or native SwiftUI on Apple
+  devices (calls the Rust core through UniFFI; best feel, Apple only)
 - **Phone platform first:** iPhone, Android, or the web page
 - **What the agent does:** memory-first chat only (recall and saving), or later also actions (files, reminders, web)? On
   2026-12-12 the answer was "neither for now"; this plan assumes memory-first chat only
