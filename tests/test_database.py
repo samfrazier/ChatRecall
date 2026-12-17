@@ -227,3 +227,40 @@ def test_connection_behaves_like_sqlite3(db_path):
     conn.close()  # twice is fine
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         conn.execute("SELECT 1")
+
+
+def test_several_processes_opening_a_new_archive_at_once(tmp_path):
+    """Two chat apps (or the service) starting ChatRecall together on a new archive: each waits its turn.
+
+    Before, the version was read before taking the write lock, so two openers could both apply the same
+    upgrade ("table ... already exists"). Seen in CI when the service and a test opened the archive together.
+    """
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    src = str(Path(__file__).resolve().parent.parent / "src")
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    code = (
+        "import sys\n"
+        "from chatrecall.core import database\n"
+        "c = database.open_database(sys.argv[1])\n"
+        "print(c.execute('PRAGMA user_version').fetchone()[0])\n"
+    )
+    for round_ in range(3):
+        db = tmp_path / f"r{round_}" / "chatrecall.db"
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", code, str(db)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            for _ in range(6)
+        ]
+        results = [p.communicate(timeout=60) for p in procs]
+        for (out, err), p in zip(results, procs, strict=True):
+            assert p.returncode == 0, err
+            assert out.strip() == str(SCHEMA_VERSION)

@@ -78,13 +78,37 @@ pub fn configure(conn: &Connection, in_memory: bool) -> Result<()> {
     // Overwrite deleted content instead of leaving it in free pages.
     conn.pragma_update(None, "secure_delete", "ON")?;
     if !in_memory {
-        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        let mode = enable_wal(conn)?;
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(Error::NoWal(mode));
         }
         conn.pragma_update(None, "synchronous", "NORMAL")?;
     }
     check_fts5(conn)
+}
+
+/// Switch the archive to WAL mode, which is stored in the file, so usually it's already on. Switching a new
+/// file while other connections open it at the same moment can fail at once with "database is locked"
+/// (SQLite doesn't wait for this one), so that case is retried for up to the busy timeout.
+fn enable_wal(conn: &Connection) -> Result<String> {
+    let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    if mode.eq_ignore_ascii_case("wal") {
+        return Ok(mode);
+    }
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(BUSY_TIMEOUT_MS as u64);
+    loop {
+        match conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0)) {
+            Ok(mode) => return Ok(mode),
+            Err(e)
+                if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 fn check_fts5(conn: &Connection) -> Result<()> {
@@ -100,29 +124,46 @@ pub fn migrate(conn: &Connection) -> Result<i64> {
 }
 
 /// [`migrate`] with a given list of scripts (tests use shorter lists to make older archives).
+///
+/// Each step takes the write lock (`BEGIN IMMEDIATE`) *before* reading the version, so several processes
+/// opening a new or old archive at once can't both apply the same upgrade: the others wait (busy timeout),
+/// then see the new version and do nothing.
 pub fn migrate_with<S: AsRef<str>>(conn: &Connection, migrations: &[S]) -> Result<i64> {
-    let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let supported = migrations.len() as i64;
-    if current > supported {
-        return Err(Error::NewerSchema {
-            found: current,
-            supported,
-        });
-    }
-    for version in current..supported {
-        let script = migrations[version as usize].as_ref();
-        let batch = format!(
-            "BEGIN;\n{script}\nPRAGMA user_version = {};\nCOMMIT;",
-            version + 1
-        );
-        if let Err(e) = conn.execute_batch(&batch) {
-            if !conn.is_autocommit() {
-                let _ = conn.execute_batch("ROLLBACK");
+    let mut before = None;
+    loop {
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let mut step = || -> Result<bool> {
+            let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            before.get_or_insert(current);
+            if current > supported {
+                return Err(Error::NewerSchema {
+                    found: current,
+                    supported,
+                });
             }
-            return Err(e.into());
+            if current == supported {
+                return Ok(false);
+            }
+            let script = migrations[current as usize].as_ref();
+            conn.execute_batch(&format!("{script}\nPRAGMA user_version = {};", current + 1))?;
+            Ok(true)
+        };
+        match step() {
+            Ok(more) => {
+                conn.execute_batch("COMMIT")?;
+                if !more {
+                    return Ok(before.unwrap_or(supported));
+                }
+            }
+            Err(e) => {
+                if !conn.is_autocommit() {
+                    let _ = conn.execute_batch("ROLLBACK");
+                }
+                return Err(e);
+            }
         }
     }
-    Ok(current)
 }
 
 /// Open (creating if needed) the archive, apply its settings and any upgrades.
@@ -210,5 +251,44 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ok, 0);
+    }
+}
+
+#[cfg(test)]
+mod concurrent_tests {
+    use super::*;
+
+    /// Several processes (or threads) opening a brand-new archive at once: each must see a finished schema,
+    /// and none may try to create tables another one already created.
+    #[test]
+    fn many_openers_of_a_new_archive_all_succeed() {
+        for round in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir
+                .path()
+                .join("chatrecall.db")
+                .to_str()
+                .unwrap()
+                .to_owned();
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    let (path, barrier) = (path.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        open(&path).map(|c| {
+                            c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                                .unwrap()
+                        })
+                    })
+                })
+                .collect();
+            for h in handles {
+                match h.join().unwrap() {
+                    Ok(v) => assert_eq!(v, SCHEMA_VERSION),
+                    Err(e) => panic!("round {round}: {e}"),
+                }
+            }
+        }
     }
 }
