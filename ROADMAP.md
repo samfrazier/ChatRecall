@@ -329,10 +329,11 @@ copies of the same logic never live longer than one step. Bindings for Swift and
       sqlite3 API ChatRecall uses (`execute`, rows by name and index, `fetchone`/`fetchall`, `executescript`,
       `in_transaction`, `close`; autocommit with explicit `BEGIN`, which keeps it simple). Python's sqlite3 never opens the
       archive again, every OS uses the same bundled SQLite as the final app, and the modules on top port as planned
-    - **To decide before R1** (recommended: B)
+    - **Decided 2026-12-16: B.** Python's sqlite3 never opens the archive once R1 is done
 
-- **R1 — Database and models:** opening, creating and upgrading the archive, the schema, the data types
-- **R2 — Archive:** saving chats, revisions, deletions (`forgotten_chats`, secure erase, ID never reused), restore
+- **R1 — Database and connection:** Rust owns every connection (option B above): opening, creating and upgrading the
+  archive, the schema, the connection settings, and the small sqlite3-style connection Python uses. The data types move with R2
+- **R2 — Archive and data types:** saving chats, revisions, deletions (`forgotten_chats`, secure erase, ID never reused), restore
 - **R3 — Search:** building the full-text query and the search itself
 - **R4 — Memory logic:** recall ranking, lookup and incognito rules, context packages, saved packages
 - **R5 — Files:** readable copies and export
