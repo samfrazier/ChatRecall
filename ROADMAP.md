@@ -1,21 +1,27 @@
 # ChatRecall Roadmap
 
-Status: agreed 2026-11-17, reviewed 2026-11-19. Phases 0–4 done; Phase 5 (memory packages) next. Design background is in [docs/design.md](docs/design.md).
+Status: agreed 2026-11-17, reviewed 2026-11-19. **Direction changed 2026-12-16:** ChatRecall becomes the memory of
+our own chat app, and Jan and LM Studio are no longer used (see [ChatRecall app](#chatrecall-app)). Phases 0–5 and Phase 6
+Steps A–C are done; the rest of Phase 6 is re-scoped for the app and Phase 7 is dropped. Design background is in
+[docs/design.md](docs/design.md).
 
 ## Decisions
 
 | Topic | Decision |
 |---|---|
+| Core language | **Rust** (decided 2026-12-16), so one core runs on the Mac, the phone (Own copy mode, a model on the phone) and later Android. Ported **before** the app is built, module by module behind the existing Python tests (see [Porting the core to Rust](#porting-the-core-to-rust)). The database file and schema don't change |
+| Model engine | **llama.cpp, built into the app; no other engine** (decided 2026-12-16). The app ships llama.cpp's `llama-server` and starts it itself, so nothing else needs installing, and the same engine can later run on the phone. No Ollama or other "bring your own engine" option. **Later: bring your own model**, i.e. load any compatible model file (GGUF) from disk or Hugging Face, not only the app's list |
+| Direction | **Our own chat app, with ChatRecall as its memory** (decided 2026-12-16). Jan and LM Studio are no longer used: their chats are imported once into the app, and ChatRecall stops saving from them in the background. Not a fork of Jan |
 | v0.1 scope | **Core loop first**: auto-archiving, keyword search, in-chat recall via MCP, memory packages, exports. Semantic search and summaries move to v0.2 |
-| Background saving | **Both, user picks**: by default the MCP server saves chats while Jan/LM Studio is open and catches up when it starts; an optional always-on service is available for people who want it. `chatrecall sync` works any time |
-| Platforms | **macOS, Windows and Linux from v0.1** |
-| Supported apps | Jan and LM Studio in v0.1; Ollama clients later |
+| Background saving | *Replaced 2026-12-16: the app saves its own chats; the always-on service becomes the app's hub.* Before: **Both, user picks**: by default the MCP server saves chats while Jan/LM Studio is open and catches up when it starts; an optional always-on service is available for people who want it. `chatrecall sync` works any time |
+| Platforms | *Changed 2026-12-16:* **macOS first** (the hub), the phone next; Windows and Linux later. Before: macOS, Windows and Linux from v0.1 |
+| Supported apps | *Changed 2026-12-16:* **our own app only**; Jan and LM Studio as a one-time import. Before: Jan and LM Studio in v0.1; Ollama clients later |
 | Name | **ChatRecall** (package and command `chatrecall`). Renamed from LocalRecall to avoid confusion with [mudler/LocalRecall](https://github.com/mudler/LocalRecall); PyPI name free as of 2026-11-17, publish before or at v0.1 to keep it |
 | GitHub repo | **Private until v0.1**, under the owner's personal account (the `ChatRecall` organization name is taken; `chat-recall` is free if one is ever needed). Created with docs only before Phase 1 |
 | Tools and side effects | **Tools only read, unless you turn one on.** Every MCP tool only reads the archive. A tool that changes anything (saving a memory package, writing an export file) is off until the user enables it, so a model can never change anything they haven't allowed (agreed 2026-11-19) |
 | Your data in the code | **Never.** Tests, fixtures and docs use made-up examples, never the owner's chats or what they typed in test chats. Before every commit, the new content is scanned against the real archive (chat titles and message passages, compared without printing them) plus paths, names and emails (agreed 2026-11-19) |
 | Version numbers | **Semantic Versioning, starting at 0.1.** 0.x means "still taking shape": commands, tool names and the settings format may still change. **1.0** comes once they've held steady in real use (likely after v0.2); from then on nothing users rely on breaks without a 2.0. The archive database always upgrades in place, at any version (agreed 2026-11-19) |
-| Model source for semantic search / summaries | **Hybrid**: a small bundled CPU embedding model for semantic search (optional add-on install), and the user's own Jan/LM Studio local server for summaries |
+| Model source for semantic search / summaries | **Hybrid**: a small bundled CPU embedding model for semantic search (optional add-on install), and the app's own model engine for summaries (changed 2026-12-16; before: the user's Jan/LM Studio local server) |
 
 ## v0.1 — Core loop
 
@@ -181,6 +187,15 @@ was pasted as lookups. `tests/test_acceptance.py` keeps the automated half in CI
 a deletion (SQLite rowid reuse); fixed in Phase 6 Step A.
 
 ### Phase 6 — Optional always-on service
+**Paused 2026-12-16 after Step C**, because the core moves to Rust: Steps D–F are built in Rust after the port, as part of
+the hub, instead of being built in Python and ported. Steps A–C (Python) are done and are ported with the rest.
+
+**Re-scoped 2026-12-16 for our own app** (proposed, to confirm): Step D becomes **macOS only**, because the service is the
+app's hub; Windows and Linux service code waits. Step E stays (the app needs a safe home for its memory, and the
+guard rails carry over). Step F changes: instead of "both apps' chats saved with the apps closed, on 3 OSes", the check
+is that **the hub runs on its own on macOS, survives a log-out and restart, and saves nothing twice**. `--usage-log`,
+`--trust-saves` and the MCP server stay as they are until the app plan decides their future.
+
 Agreed 2026-12-01:
 - Step A: deletion fixes (below). Step B: a trial service on macOS, to check access and idle use before building the rest.
   Step C: settings file (JSON). Step D: `chatrecall service`. Step E: choose and move the data folder. Step F: acceptance test
@@ -217,19 +232,16 @@ take over within one round.
   - `chatrecall move PATH` copies the archive safely, verifies the copy, switches over, and only then offers to remove the old one. It asks you to close the chat apps first, so nothing writes mid-move
   - Guard rails: warn about folders synced by iCloud, Dropbox, OneDrive or Google Drive (sync can corrupt a live SQLite database, and would upload your chats); refuse network drives (no WAL support)
 
-**Done when:** chats from both apps are archived with Jan and LM Studio closed and MCP off, on all 3 OSes.
+**Done when** (changed 2026-12-16): the service installs, runs and stops cleanly on macOS, survives a log-out and a restart,
+and only one process saves. Before: chats from both apps are archived with Jan and LM Studio closed and MCP off, on all 3 OSes.
 
-### Phase 7 — Release v0.1.0
-- Full test with the internet off and no plugins installed, on each OS
-- Confirm Jan's and LM Studio's data folders on real Windows and Linux installs (so far only CI fixtures; moved from Phase 0)
-- Check `chatrecall mcp-config` prints the right command for a `pipx` / `uv tool` install (today it prints the Python running it)
-- Re-check the `chatrecall` name is still free on PyPI right before publishing
-- **Model guidance in the README:** name the models tested so far (Jan-v3.5-4B in Jan, Gemma 4 E4B in LM Studio), and put the
-  "help small models remember to look" instruction tip up front, not only in docs/setup.md. Note that it made the difference
-  for Jan's model: Jan-v3.5-4B only searched on natural questions ("what dog breed was I thinking about getting?") after
-  the instruction was added to its assistant
-- README (privacy promises: local-only, no telemetry, user-controlled deletion), CONTRIBUTING, SECURITY, MIT license
-- Install via `pipx` / `uv tool`; publish to GitHub and PyPI
+### Phase 7 — Release v0.1.0 (dropped 2026-12-16)
+A release of ChatRecall as a memory add-on for Jan and LM Studio no longer fits: the first release is the app itself. What
+carries over to the app's own release: a full test with the internet off; the README privacy promises (local-only, no
+telemetry, user-controlled deletion); CONTRIBUTING, SECURITY and the MIT license; and re-checking the `chatrecall` name on PyPI
+if a package is still published. Dropped: checking Jan's and LM Studio's folders on Windows and Linux, `mcp-config` for
+`pipx` / `uv tool` installs, and the README model tips for Jan and LM Studio (the lesson stays: small models need an
+instruction telling them to look things up, so the app's own instructions should say so).
 
 ## v0.2 — Intelligent memory
 - First, check whether v0.1 keyword search is already good enough in real use; that decides how much v0.2 needs
@@ -237,14 +249,174 @@ take over within one round.
   - Weighted blend of keyword (BM25) and meaning scores, with the weights adjustable in settings *(idea from mudler/LocalRecall)*
   - Split very long messages into overlapping chunks before embedding, so meaning isn't lost at chunk boundaries; results still point back to the whole message *(idea from mudler/LocalRecall)*
   - One fixed embedding model; the database records which model made the embeddings, and changing models triggers a re-index
-  - Downloaded at install time, fully offline after that; works even when Jan/LM Studio are closed
-- On-demand summaries using the user's Jan or LM Studio local server
-  - Only available while that server is running; everything else keeps working without it
+  - Downloaded at install time, fully offline after that; works even when no model is loaded
+- On-demand summaries using the app's own model engine
+  - Only available while a model is loaded; everything else keeps working without it
   - In chat, the model the user is talking to can summarize recall results directly, so saved summaries are a convenience, not a requirement
 
+## ChatRecall app
+**Direction decided 2026-12-16; the details below are for review.** Nothing in this section starts until the open
+questions in Step 0 are settled.
+
+**The idea:** a memory-first chat app of our own, with ChatRecall's core inside it, running local models through its own
+model engine, on the Mac first and then the phone. It is not a fork of Jan: a fork would mean rewriting the memory layer
+in Rust/TypeScript, merging a fast-moving upstream forever, and carrying Jan's own memory alongside ours.
+
+### What carries over, and what changes
+Carries over unchanged: the archive and keyword search, recall ranking, memory packages and their approval, local incognito
+mode, deletions that really erase and stay erased, readable copies, exports, the settings file, the one-saver lock and the
+always-on service (which becomes the hub).
+
+Changes:
+- **Chats are written by the app straight into the archive**, as their own source, instead of being read from another app's files
+- **Recall is built in.** The app calls ChatRecall's core directly instead of going through MCP. The model still gets recall as
+  tools, using the same tool definitions and descriptions that were tuned in Phases 3–5
+- **Jan and LM Studio become a one-time import:** the existing importers bring the user's history into the app once; after
+  that ChatRecall stops saving from them (turned off in both apps). The importers stay, but aren't kept up to date with
+  future versions of Jan or LM Studio
+- **The MCP server stays as it is** but isn't developed further until its future is decided (Step 0)
+
+### Porting the core to Rust
+Decided 2026-12-16; **this plan is for review**, and the port starts only on the go-ahead.
+
+**What gets ported** (about 3,000 lines of Python): the core (database and schema upgrades, archive, search, settings,
+lock), the memory logic (recall ranking, packages, context, readable copies, export) and the tool definitions and
+descriptions. **What stays in Python, for now:** the Jan and LM Studio importers (a one-time import, Mac only), the CLI and
+the MCP server, which call the Rust core during the port. Their future is decided with the app (Step 0).
+
+**How:** a Rust crate, `chatrecall-core`, built as a Python module with PyO3/maturin. (R0 found that this needs one SQLite copy per process; see R0 results.) One module at a time is rewritten in
+Rust, the Python module becomes a thin wrapper around it, and **the existing Python tests must pass unchanged** (only tests
+of private helpers may move into Rust's own tests). Then the Python version of that module is deleted, so two working
+copies of the same logic never live longer than one step. Bindings for Swift and Kotlin (UniFFI) come when the phone does.
+
+**Ground rules for the port**
+- **No behaviour changes during the port.** Fixes and features wait, or happen in Rust after their module is ported; a
+  bug found in the Python version is fixed in both only if it can't wait
+- **The archive file stays the same:** same schema (v6), same upgrades, and a newer archive is still refused cleanly.
+  The user's real archive is backed up before the first run of Rust code against it
+- **Same promises:** deletions really erase (secure delete, no leftovers), deleted chats stay deleted and their IDs are never
+  reused, incognito chats are left out of recall, nothing is logged that holds chat text
+- **CI builds and tests the Rust core on macOS, Windows and Linux**, as it does for Python today (cheap to keep, and Windows
+  and Linux may matter again later)
+- The data scan runs before every commit, Rust files included
+
+**Port steps**
+- **R0 — Spike (no product code):** install the Rust toolchain (rustup, on the go-ahead); a tiny crate that opens a copy of
+  a test archive through `rusqlite` (with SQLite and FTS5 built in) and runs the same full-text search as Python, to check
+  the results and their order match (Python uses SQLite 3.54.1 today); `maturin develop` working with the editable
+  install and pytest; and a build of the crate for the iPhone (`aarch64-apple-ios`), to prove the phone path on day one.
+  **Done when:** all three work, or what doesn't is known and has a plan
+  **R0 results (2026-12-16): passed, with one finding that changes how the port runs.**
+  - Rust 1.100.1 installed with rustup (in `~/.cargo`; shell profile left unchanged). `maturin` 1.16 added to the venv
+  - **Search matches exactly.** The same full-text search through `rusqlite` (its own SQLite 3.55.0) gave identical
+    results, order, scores and snippets to Python (SQLite 3.54.1): 360 runs on a made-up archive with tricky text
+    (accents, decomposed accents, CJK, Arabic, Cyrillic, emoji, ligatures, stemming, FTS operators typed as words,
+    stray quotes), and 185 runs / 3,160 hits on a temporary copy of the real archive (only counts compared; copy deleted)
+  - **One porting rule found:** Rust's `\w` isn't Python's. Using `[\p{L}\p{N}_]` instead matches Python for every
+    character Python 3.13 knows (Unicode 15.1); it differs only for ~4,400 characters added in newer Unicode versions,
+    which Python will pick up too when it updates. Without this, queries like `x²` or `½` found nothing
+  - **The iPhone build works:** SQLite with FTS5 and the Unicode regex compile for the iPhone and its simulator
+    (`aarch64-apple-ios`, `aarch64-apple-ios-sim`); not yet run inside an iPhone app
+  - **A Rust module loads next to the editable install** and Python calls it (`maturin develop`, abi3 for Python 3.11+)
+  - **Finding: two copies of SQLite in one process break locking.** With Python holding a write transaction, a Rust
+    module using its own bundled SQLite opened and closed the archive, which silently released Python's lock: another
+    process then got the write lock too (shown in a test). Two writers at once can corrupt the archive, and ChatRecall
+    runs several processes. So Python and Rust must never use **different** SQLite copies on the archive in one process.
+    Two fixes, both shown or sized in R0:
+    - **A. Rust links Python's own SQLite** (tested on this Mac: Homebrew's library; the lock held). Smallest change, but
+      tied to how each Python is built: fragile on Windows and in CI, and the end-state app uses a bundled SQLite anyway
+    - **B. Rust owns every connection from R1.** `open_database` returns a Rust connection with the small part of the
+      sqlite3 API ChatRecall uses (`execute`, rows by name and index, `fetchone`/`fetchall`, `executescript`,
+      `in_transaction`, `close`; autocommit with explicit `BEGIN`, which keeps it simple). Python's sqlite3 never opens the
+      archive again, every OS uses the same bundled SQLite as the final app, and the modules on top port as planned
+    - **Decided 2026-12-16: B.** Python's sqlite3 never opens the archive once R1 is done
+
+- **R1 — Database and connection:** Rust owns every connection (option B above): opening, creating and upgrading the
+  archive, the schema, the connection settings, and the small sqlite3-style connection Python uses. The data types move with R2
+  **R1 results (2026-12-16): done** on branch `rust-r1-connection`. `crates/core` opens the archive, applies its settings and
+  upgrades (schema v1–v6 unchanged) with SQLite 3.55.0 bundled; `crates/py` gives Python a connection with the part of the
+  sqlite3 API ChatRecall uses, raising sqlite3's own exception classes. The build moved from hatchling to maturin; CI builds
+  the core and runs `cargo fmt`, `clippy` and `cargo test`. A guard makes the whole test suite fail if Python's sqlite3 opens
+  anything, and a regression test checks that a write lock survives another connection opening and closing. 319 Python
+  and 3 Rust tests pass. A copy of the real archive read identically through the old and new code (chats, messages,
+  search scores and snippets, summaries, `where`, context packages). Rows are read in full when a statement runs (fine
+  for ChatRecall's queries; revisit if a query ever returns very many rows)
+- **R2 — Archive and data types:** saving chats, revisions, deletions (`forgotten_chats`, secure erase, ID never reused), restore
+- **R3 — Search:** building the full-text query and the search itself
+- **R4 — Memory logic:** recall ranking, lookup and incognito rules, context packages, saved packages
+- **R5 — Files:** readable copies and export
+- **R6 — Settings and the saver lock**
+- **R7 — Tool definitions:** the tools' names, descriptions and results, as data the app and the MCP server both use
+- **R8 — Check:** the whole test suite on the Rust core on all 3 OSes; the Python CLI and MCP server run on it against a
+  copy of the real archive; idle CPU and memory no worse than the Python service
+
+**Done when:** every module above runs in Rust, all tests pass on all 3 OSes, the Python versions are gone, and the core
+builds for the iPhone.
+
+### How devices work together: the user picks
+One device is the **hub** (normally the Mac, running the Phase 6 service). Every other device picks a mode in its settings:
+
+| Mode | Where the memory is | Works when the hub is unreachable? |
+|---|---|---|
+| **Remote** | Only on the hub; the device asks the hub | No |
+| **Own copy** | A full copy on the device, synced with the hub when both can reach each other | Yes (recall from its copy) |
+| **Automatic** | A copy on the device; uses the hub when reachable, its own copy otherwise | Yes |
+
+The app looks and behaves the same in every mode; only where the memory comes from changes. The mode can be changed later:
+switching to Remote offers to erase the device's copy, and switching to Own copy downloads it.
+
+### Ground rules
+- **No cloud, in any mode.** Devices talk directly, on the home network or through a private link the user sets up
+  (e.g. Tailscale). No ChatRecall server exists. If a relay is ever offered, it only sees encrypted data
+- **Devices pair explicitly** (a code or QR shown on the hub); an unpaired device gets nothing. Unpairing removes its
+  access, and in Own copy mode offers to erase its copy
+- **Sync-ready data from day one**, even though syncing ships later: every chat and memory item records which device made it,
+  changes are kept as a log (added / edited / deleted), and deletions leave a record (as `forgotten_chats` does today), so
+  a chat deleted on one device is deleted on all of them and never comes back from a device that was offline
+- **Never sync the database file itself** (iCloud/Dropbox can corrupt a live SQLite file, see Phase 6); devices exchange the change log
+- **Existing promises carry over:** tools only read unless turned on, model saves need approval, incognito chats are never
+  saved or synced, deletions really erase, no telemetry
+- Own copy mode puts all of the user's chats on that device; the app says so plainly when the mode is picked
+- Small models need to be told to look things up (learned in Phases 3–5): the app's own instructions to the model say so
+
+### Steps
+- **Step 0 — Decide:** the open questions below
+- **Port — the core to Rust:** steps R0–R8 above
+- **Step 1 — Finish Phase 6 for the hub, in Rust:** Step D (service install, macOS), Step E (data folder and `move`), Step F (the new check)
+- **Step 2 — Sync-ready storage:** schema change for device IDs, the change log and deletion records, on the current archive.
+  No syncing yet. Useful on its own: the log makes "what changed since…" cheap
+- **Step 3 — The Mac app:** screens built with Tauri 2 (proposed: web-tech screens around the Rust core, which also run on
+  phones and can be served to a phone's browser for Remote mode), chat window, the bundled llama.cpp engine (started and stopped by the app), a small model manager
+  (a short list of tested models, downloads from Hugging Face only when the user asks, a check that a model fits in
+  memory), recall built in, chats saved into the archive, and the one-time import of Jan and LM Studio history. The app
+  talks to the engine only through its OpenAI-style chat API, so engine updates stay contained.
+  **Done when:** a new chat in the app can recall an earlier one, including an imported one; deleting a chat in the app
+  really erases it; incognito chats aren't saved; it works with the internet off
+- **Step 4 — Remote mode:** pairing, and the phone (or another computer) using the hub over the home network or a private link
+- **Step 5 — Own copy mode, then Automatic:** sync through the change log, the conflict rule, re-sync after long offline gaps
+- **Later — bring your own model:** load any compatible GGUF model from disk or Hugging Face, with a warning that untested
+  models may be worse at recall
+- **Step 6 — Optional model on the phone (llama.cpp there too):** only after a test shows a ~4B model handles recall acceptably on a phone
+  (speed, battery, heat)
+
+**Done when (whole plan):** on a Mac and a phone, a chat saved on one is recallable on the other in every mode the user picks;
+a chat deleted on either is gone on both, including after one was offline; and nothing ever leaves the user's devices.
+
+### Open questions (Step 0)
+- ~~Model engine~~ — decided 2026-12-16: llama.cpp built in, no other engine (see Decisions)
+- ~~Core language~~ — decided 2026-12-16: Rust, ported first (see Decisions)
+- **Screens:** Tauri 2 (proposed; web-tech screens on Mac, iPhone and Android around the Rust core) or native SwiftUI on Apple
+  devices (calls the Rust core through UniFFI; best feel, Apple only)
+- **Phone platform first:** iPhone, Android, or the web page
+- **What the agent does:** memory-first chat only (recall and saving), or later also actions (files, reminders, web)? On
+  2026-12-12 the answer was "neither for now"; this plan assumes memory-first chat only
+- **Conflict rule** for a memory package edited on two devices while apart: keep both and show them, or newest wins
+- **Which settings follow the user** to every device (incognito marker, tool switches) and which stay per device (mode, data folder)
+- **The MCP server's future:** keep it so other apps that speak MCP can still reach the memory, or retire it
+- **Audience:** a tool for the owner, or something others install; it decides how much polish, packaging and support it needs
+
 ## Later
-- Ollama clients (starting with ones that save their own chat history)
 - Optional encryption at rest
-- Optional GUI (a small local window or page). Ideas saved for it:
-  - An on/off **incognito toggle** per chat (the same setting as the title marker), plus a `chatrecall incognito ID` command
-  - The "know where your data is" view: paths, sizes, chats per app, open-folder button
+- Ideas saved for the app's interface:
+  - An on/off **incognito toggle** per chat (the same setting as the title marker)
+  - The "know where your data is" view: paths, sizes, chats per source, open-folder button
