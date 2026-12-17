@@ -342,6 +342,22 @@ copies of the same logic never live longer than one step. Bindings for Swift and
   search scores and snippets, summaries, `where`, context packages). Rows are read in full when a statement runs (fine
   for ChatRecall's queries; revisit if a query ever returns very many rows)
 - **R2 — Archive and data types:** saving chats, revisions, deletions (`forgotten_chats`, secure erase, ID never reused), restore
+  **R2 results (2026-12-17): done.** Decided: the data types are **Rust classes shaped exactly like the dataclasses**
+  (same constructors, read-only attributes, equality, hashing and repr), with a type stub (`_core.pyi`) that a test keeps
+  in step with the module. `metadata` stays a real dict, made once per object (a read-only mapping was planned but would
+  break `json.dumps` in exports and `isinstance(..., dict)` in the tools). `crates/core` now has `json` (writes exactly what
+  Python's `json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False)` wrote and reads what `json.loads` read,
+  including `NaN` and big integers; a float tie found by testing is rounded half to even, as Python does), `models`
+  (the types, `content_hash`, the incognito check) and `archive` (every read and write). `Archive` in Python is a thin
+  wrapper that keeps the connection and the clock; the clock is read exactly where it was before.
+  Checks: 323 Python and 11 Rust tests pass; the 320 existing tests are unchanged except one that patched a private method
+  to simulate a mid-sync failure (it now uses a temporary trigger, same assertions). New permanent tests compare the core
+  with the old Python code as a reference: JSON on random values and 50,000 floats, `content_hash`, and the incognito
+  check for every Unicode character. On a copy of the real archive: every stored hash and JSON value is reproduced, and
+  the old and new code, syncing the same real chats and then test chats with edits and deletions under the same fake
+  clock, produced identical tables. Known, harmless differences: dict keys that are all numbers are sorted as text, not
+  as numbers (metadata keys come from JSON, so always text); `find_conversations` treats only ASCII digits as an ID;
+  a wrong type for a field (e.g. a float position) is refused when the object is built instead of being stored as is
 - **R3 — Search:** building the full-text query and the search itself
 - **R4 — Memory logic:** recall ranking, lookup and incognito rules, context packages, saved packages
 - **R5 — Files:** readable copies and export

@@ -4,6 +4,9 @@
 //! Python code keeps its SQL while every connection goes through the core's bundled SQLite. Errors are
 //! raised as the `sqlite3` module's own exception classes, so `except sqlite3.IntegrityError` still works.
 
+mod archive;
+mod models;
+
 use std::sync::{Arc, Mutex};
 
 use chatrecall_core::database;
@@ -37,7 +40,7 @@ fn sqlite_error(py: Python<'_>, class: &str, message: String) -> PyErr {
     }
 }
 
-fn to_py_err(py: Python<'_>, e: rusqlite::Error) -> PyErr {
+pub(crate) fn to_py_err(py: Python<'_>, e: rusqlite::Error) -> PyErr {
     use rusqlite::Error as E;
     match e {
         E::SqliteFailure(f, msg) => {
@@ -173,6 +176,12 @@ fn value_to_py(py: Python<'_>, v: Value) -> PyResult<Py<PyAny>> {
 pub struct Row {
     names: Arc<Vec<String>>,
     values: Vec<Py<PyAny>>,
+}
+
+impl Row {
+    pub(crate) fn new(names: Arc<Vec<String>>, values: Vec<Py<PyAny>>) -> Self {
+        Row { names, values }
+    }
 }
 
 #[pymethods]
@@ -400,7 +409,7 @@ impl Connection {
         }
     }
 
-    fn with<T: Send>(
+    pub(crate) fn with<T: Send>(
         &self,
         py: Python<'_>,
         f: impl FnOnce(&rusqlite::Connection) -> Result<T, PyErrLater> + Send,
@@ -416,10 +425,11 @@ impl Connection {
     }
 }
 
-enum PyErrLater {
+pub(crate) enum PyErrLater {
     Closed,
     Sqlite(rusqlite::Error),
     Core(database::Error),
+    Archive(chatrecall_core::archive::Error),
 }
 
 impl PyErrLater {
@@ -428,6 +438,7 @@ impl PyErrLater {
             PyErrLater::Closed => closed(py),
             PyErrLater::Sqlite(e) => to_py_err(py, e),
             PyErrLater::Core(e) => core_err(py, e),
+            PyErrLater::Archive(e) => archive::archive_err(py, e),
         }
     }
 }
@@ -605,5 +616,30 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(connect, m)?)?;
     m.add_function(wrap_pyfunction!(migrate, m)?)?;
     m.add_function(wrap_pyfunction!(sqlite_version, m)?)?;
+    // Data types (R2)
+    m.add_class::<models::ConversationIn>()?;
+    m.add_class::<models::MessageIn>()?;
+    m.add_class::<models::StoredConversation>()?;
+    m.add_class::<models::StoredMessage>()?;
+    m.add_class::<models::SyncResult>()?;
+    m.add_class::<models::ConversationSummary>()?;
+    m.add_class::<models::SyncRun>()?;
+    m.add_class::<models::SearchHit>()?;
+    m.add("ROLES", PyTuple::new(py, chatrecall_core::models::ROLES)?)?;
+    m.add(
+        "INCOGNITO_PREFIX",
+        chatrecall_core::models::INCOGNITO_PREFIX,
+    )?;
+    m.add("INCOGNITO_TAG", chatrecall_core::models::INCOGNITO_TAG)?;
+    m.add(
+        "INCOGNITO_SQL",
+        chatrecall_core::models::incognito_sql_template(),
+    )?;
+    m.add_function(wrap_pyfunction!(models::is_incognito, m)?)?;
+    m.add_function(wrap_pyfunction!(models::json_dumps, m)?)?;
+    m.add_function(wrap_pyfunction!(models::json_loads, m)?)?;
+    m.add_function(wrap_pyfunction!(models::content_hash, m)?)?;
+    // The archive (R2)
+    archive::register(m)?;
     Ok(())
 }
