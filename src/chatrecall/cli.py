@@ -12,6 +12,7 @@
     chatrecall package save NAME     save a memory package (also: list, show, export, approve, delete)
     chatrecall copies on             keep a readable Markdown copy of every chat (off: stop; status)
     chatrecall where                 where your data is saved and where chats are read from
+    chatrecall config show           settings and where each value comes from (also: set, unset)
     chatrecall open                  open the data folder in Finder / Explorer / your file manager
     chatrecall mcp                   run as an MCP server (started by a chat app, not by hand)
     chatrecall mcp-config jan        print the entry to add in a chat app's MCP settings
@@ -32,7 +33,8 @@ from datetime import datetime
 from pathlib import Path
 
 from chatrecall import __version__
-from chatrecall.core import SCHEMA_VERSION, Archive, default_database_path, open_database, search
+from chatrecall.core import SCHEMA_VERSION, Archive, open_database, search
+from chatrecall.core import settings as settings_mod
 from chatrecall.core.database import DatabaseError
 from chatrecall.core.models import StoredConversation, is_incognito
 from chatrecall.export import FORMATS, ROLE_NAMES, app_name, conversation_record, filename, render
@@ -62,8 +64,38 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def _resolved(args: argparse.Namespace) -> settings_mod.Resolved:
+    """The values in effect for this command: its options, then CHATRECALL_HOME, the settings file, defaults."""
+    cached = getattr(args, "_resolved", None)
+    if cached is not None:
+        return cached
+    try:
+        loaded = settings_mod.load(getattr(args, "settings_path", None))
+    except settings_mod.SettingsError as e:
+        raise CommandError(str(e)) from None
+    if loaded.unknown_keys:
+        print(
+            f"chatrecall: note: the settings file {loaded.path} has settings this version doesn't use"
+            f" ({', '.join(loaded.unknown_keys)}); they are kept.",
+            file=sys.stderr,
+        )
+    interval = getattr(args, "interval", None)
+    if interval is not None and interval < settings_mod.MIN_INTERVAL:
+        raise CommandError("--interval must be at least 1 second.")
+    resolved = settings_mod.resolve(
+        loaded,
+        db=getattr(args, "db", None),
+        jan_dir=getattr(args, "jan_dir", None),
+        lmstudio_dir=getattr(args, "lmstudio_dir", None),
+        interval=interval,
+        mirror_deletions=bool(getattr(args, "mirror_deletions", False)),
+    )
+    args._resolved = resolved
+    return resolved
+
+
 def _db_path(args: argparse.Namespace) -> Path:
-    return Path(args.db).expanduser() if args.db else default_database_path()
+    return _resolved(args).db_path
 
 
 @contextmanager
@@ -93,8 +125,8 @@ def _out(text: str = "") -> None:
 
 
 # ---------------------------------------------------------------------------------------------- commands
-def _overrides(args: argparse.Namespace) -> dict[str, str | None]:
-    return {"jan": getattr(args, "jan_dir", None), "lmstudio": getattr(args, "lmstudio_dir", None)}
+def _overrides(args: argparse.Namespace) -> dict[str, Path | None]:
+    return _resolved(args).overrides
 
 
 def cmd_sync(args: argparse.Namespace) -> int:
@@ -115,7 +147,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
             if f.data_dir is None:
                 _out(f"{label}: not found on this computer (skipped)")
                 continue
-            report = f.app.sync(archive, f.data_dir, full=args.full, mirror_deletions=args.mirror_deletions)
+            mirror = _resolved(args).mirror_deletions
+            report = f.app.sync(archive, f.data_dir, full=args.full, mirror_deletions=mirror)
             s = report.summary()
             _out(f"{label} ({f.data_dir}, found via {f.found_by})")
             _out(
@@ -127,7 +160,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                 f"{s['messages_restored']} restored, {s['messages_superseded']} no longer in {label} (kept)"
             )
             if s["deleted"]:
-                kept = "also deleted from the archive" if args.mirror_deletions else "kept in the archive"
+                kept = "also deleted from the archive" if mirror else "kept in the archive"
                 _out(f"  {_plural(s['deleted'], 'chat')} deleted in {label} ({kept})")
             if s["forgotten"]:
                 _out(
@@ -607,6 +640,7 @@ def cmd_where(args: argparse.Namespace) -> int:
                         "files": info.copies_files,
                     },
                     "exports": {"folder": str(info.exports_folder), "files": info.exports_files},
+                    "settings_file": str(_resolved(args).settings.path),
                     "apps": [
                         {
                             "app": a.name,
@@ -625,6 +659,7 @@ def cmd_where(args: argparse.Namespace) -> int:
         )
         return 0
     _out(where.as_text(info))
+    _out(f"  Settings file: {_resolved(args).settings.path} (see `chatrecall config show`)")
     if not path.exists():
         _out("\n(The archive file doesn't exist yet: run `chatrecall sync`.)")
     return 0
@@ -709,24 +744,125 @@ def cmd_mcp(args: argparse.Namespace) -> int:
             raise CommandError(
                 f"Unknown tool(s): {', '.join(unknown)}. Available: {', '.join(tools.KNOWN_TOOLS)}"
             )
-    if args.interval < 1:
-        raise CommandError("--interval must be at least 1 second.")
-    db = _db_path(args)
-    usage_log = db.parent / "logs" / "mcp-usage.jsonl" if args.usage_log else None
+    r = _resolved(args)
+    usage_log = r.db_path.parent / "logs" / "mcp-usage.jsonl" if args.usage_log else None
     try:
         return server.run(
-            db,
+            r.db_path,
             enabled=enabled,
             usage_log_path=usage_log,
             sync=not args.no_sync,
-            jan_dir=args.jan_dir,
-            lmstudio_dir=args.lmstudio_dir,
-            interval=args.interval,
-            mirror_deletions=args.mirror_deletions,
+            jan_dir=r.jan_folder,
+            lmstudio_dir=r.lmstudio_folder,
+            interval=r.interval,
+            mirror_deletions=r.mirror_deletions,
             trust_saves=args.trust_saves,
         )
     except DatabaseError as e:
         raise CommandError(str(e)) from None
+
+
+# Names people type (`config set jan-folder ...`) and the settings file's keys.
+CONFIG_KEYS = {
+    "data-folder": "data_folder",
+    "jan-folder": "jan_folder",
+    "lmstudio-folder": "lmstudio_folder",
+    "interval": "interval",
+    "mirror-deletions": "mirror_deletions",
+}
+_ON = {"on", "true", "yes", "1"}
+_OFF = {"off", "false", "no", "0"}
+
+
+def _config_key(name: str) -> str:
+    key = CONFIG_KEYS.get(name) or (name if name in CONFIG_KEYS.values() else None)
+    if key is None:
+        raise CommandError(f"Unknown setting {name!r}. Settings: {', '.join(CONFIG_KEYS)}.")
+    return key
+
+
+def _config_value(key: str, raw: str) -> object:
+    if key == "data_folder":
+        raise CommandError(
+            "The data folder can't be changed with `config set` yet: moving the archive safely comes in a"
+            " later update. Until then, CHATRECALL_HOME or --db choose another archive."
+        )
+    if key in ("jan_folder", "lmstudio_folder"):
+        app = apps.APPS["jan" if key == "jan_folder" else "lmstudio"]
+        folder = Path(raw).expanduser().resolve()
+        if app.find(folder) is None:
+            raise CommandError(f"No {app.label} chats found in {folder}, so it wasn't saved.")
+        return folder
+    if key == "interval":
+        try:
+            return settings_mod.parse_interval(raw)
+        except (TypeError, ValueError):
+            raise CommandError("interval must be a number of seconds, at least 1.") from None
+    word = raw.strip().lower()
+    if word in _ON | _OFF:
+        return word in _ON
+    raise CommandError("mirror-deletions must be on or off.")
+
+
+def _shown(key: str, value: object) -> str:
+    if key == "interval":
+        return f"{value:g} s"
+    if key == "mirror_deletions":
+        return "on" if value else "off"
+    return str(value)
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    r = _resolved(args)
+    s = r.settings
+    if args.action == "show":
+        found = {f.app.name: f for f in apps.locate(r.overrides)}
+        rows: list[tuple[str, object, str]] = [("data_folder", r.db_path.parent, r.db_from)]
+        for key, app in (("jan_folder", "jan"), ("lmstudio_folder", "lmstudio")):
+            if s.get(key) is not None and getattr(args, f"{app}_dir", None) is None:
+                rows.append((key, s.get(key), "settings file"))
+            else:
+                f = found[app]
+                rows.append((key, f.data_dir, f"found by {f.found_by}" if f.data_dir else "not found"))
+        rows.append(("interval", r.interval, r.interval_from))
+        rows.append(("mirror_deletions", r.mirror_deletions, r.mirror_from))
+        if args.json:
+            values = {k: {"value": str(v) if isinstance(v, Path) else v, "from": src} for k, v, src in rows}
+            _out(json.dumps({"settings_file": str(s.path), "exists": s.exists, "values": values}, indent=2))
+            return 0
+        _out(
+            f"Settings file: {s.path}"
+            + ("" if s.exists else " (not created yet: every value is the default)")
+        )
+        names = {v: k for k, v in CONFIG_KEYS.items()}
+        for key, value, src in rows:
+            text = "-" if value is None else _shown(key, value)
+            _out(f"  {names[key]:<17} {text}  ({src})")
+        _out("Which tools each chat app offers, and --trust-saves, are set in that app's MCP settings.")
+        return 0
+
+    key = _config_key(args.key)
+    if args.action == "set":
+        setattr(s, key, _config_value(key, args.value))
+    elif s.get(key) is None:
+        _out(f"{args.key} isn't set in the settings file; nothing to change.")
+        return 0
+    else:
+        setattr(s, key, None)
+    try:
+        settings_mod.save(s)
+    except settings_mod.SettingsError as e:
+        raise CommandError(str(e)) from None
+    except OSError as e:
+        raise CommandError(f"Couldn't write {s.path} ({e.__class__.__name__}).") from None
+    if args.action == "set":
+        _out(f"Saved {args.key} = {_shown(key, s.get(key))} in {s.path}")
+    else:
+        _out(f"Removed {args.key} from {s.path}; the default applies again.")
+    _out(
+        "ChatRecall reads its settings when it starts: restart it in your chat apps (and the service) to use this."
+    )
+    return 0
 
 
 MCP_SERVER_NAME = "chatrecall"
@@ -747,15 +883,14 @@ def mcp_server_entry(app: str, db: str | None = None, python: str | None = None)
 def cmd_service(args: argparse.Namespace) -> int:
     from chatrecall.mcp import server
 
-    if args.interval < 1:
-        raise CommandError("--interval must be at least 1 second.")
+    r = _resolved(args)
     try:
         return server.run_service(
-            _db_path(args),
-            jan_dir=args.jan_dir,
-            lmstudio_dir=args.lmstudio_dir,
-            interval=args.interval,
-            mirror_deletions=args.mirror_deletions,
+            r.db_path,
+            jan_dir=r.jan_folder,
+            lmstudio_dir=r.lmstudio_folder,
+            interval=r.interval,
+            mirror_deletions=r.mirror_deletions,
         )
     except DatabaseError as e:
         raise CommandError(str(e)) from None
@@ -791,7 +926,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Your local LLM chats, saved automatically and recallable from any app.",
     )
     parser.add_argument("--version", action="version", version=f"chatrecall {__version__}")
-    parser.add_argument("--db", metavar="PATH", help="archive database to use (default: per-OS data folder)")
+    parser.add_argument(
+        "--db",
+        metavar="PATH",
+        help="archive database to use (default: the settings file's data folder, else the per-OS one)",
+    )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     p = sub.add_parser("sync", help="import new or changed chats from Jan and LM Studio")
@@ -808,7 +947,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--mirror-deletions",
         action="store_true",
-        help="permanently delete archived chats that were deleted in their app (default: keep them)",
+        help="permanently delete archived chats that were deleted in their app (default: the settings file, else keep them)",
     )
     p.set_defaults(func=cmd_sync)
 
@@ -931,7 +1070,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-usage-log", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--no-sync", action="store_true", help="don't save new chats automatically; only answer")
     p.add_argument(
-        "--interval", type=float, default=5.0, metavar="SECONDS", help="how often to check for new chats (5)"
+        "--interval",
+        type=float,
+        metavar="SECONDS",
+        help="how often to check for new chats (default: the settings file, else 5)",
     )
     p.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
     p.add_argument(
@@ -942,7 +1084,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--mirror-deletions",
         action="store_true",
-        help="permanently delete archived chats that were deleted in their app (default: keep them)",
+        help="permanently delete archived chats that were deleted in their app (default: the settings file, else keep them)",
     )
     p.set_defaults(func=cmd_mcp)
 
@@ -951,11 +1093,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     svc = p.add_subparsers(dest="action", required=True, metavar="ACTION")
     q = svc.add_parser("run", help="run in the foreground until stopped (what the OS service manager starts)")
-    q.add_argument("--interval", type=float, default=5.0, metavar="SECONDS", help="how often to check (5)")
+    q.add_argument(
+        "--interval", type=float, metavar="SECONDS", help="how often to check (default: settings, else 5)"
+    )
     q.add_argument("--jan-dir", metavar="PATH", help="Jan's data folder, if it isn't found automatically")
     q.add_argument("--lmstudio-dir", metavar="PATH", help="LM Studio's home or conversations folder")
     q.add_argument("--mirror-deletions", action="store_true", help="delete chats deleted in their app")
     p.set_defaults(func=cmd_service)
+
+    p = sub.add_parser("config", help="show or change ChatRecall's settings (show, set, unset)")
+    cfg = p.add_subparsers(dest="action", required=True, metavar="ACTION")
+    q = cfg.add_parser("show", help="each setting, its value and where the value comes from")
+    q.add_argument("--json", action="store_true", help="output JSON")
+    q = cfg.add_parser("set", help="save a setting: " + ", ".join(CONFIG_KEYS))
+    q.add_argument("key", metavar="SETTING")
+    q.add_argument("value", metavar="VALUE")
+    q = cfg.add_parser("unset", help="remove a setting, so its default applies again")
+    q.add_argument("key", metavar="SETTING")
+    p.set_defaults(func=cmd_config)
 
     p = sub.add_parser("delete", help="permanently delete one chat from the archive")
     p.add_argument("ref", metavar="ID", help="ChatRecall ID (from `list`) or the start of the app's chat ID")

@@ -15,12 +15,12 @@ Every sync runs in one transaction, so a failure leaves the archive exactly as i
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from chatrecall.core.database import Connection, Row
 from chatrecall.core.models import ConversationIn, MessageIn, StoredConversation, StoredMessage
 
 
@@ -58,7 +58,7 @@ class ForgottenChat(Exception):
 
 
 class Archive:
-    def __init__(self, conn: sqlite3.Connection, *, clock: Callable[[], int] = _now_ms) -> None:
+    def __init__(self, conn: Connection, *, clock: Callable[[], int] = _now_ms) -> None:
         self.conn = conn
         self.clock = clock
 
@@ -171,7 +171,7 @@ class Archive:
         sql = "SELECT 1 FROM forgotten_chats WHERE source = ? AND source_id = ?"
         return self.conn.execute(sql, (source, source_id)).fetchone() is not None
 
-    def forgotten(self) -> list[sqlite3.Row]:
+    def forgotten(self) -> list[Row]:
         return self.conn.execute("SELECT * FROM forgotten_chats ORDER BY deleted_at DESC").fetchall()
 
     def restore(self, conversation_id: int) -> bool:
@@ -420,7 +420,7 @@ class Archive:
         self.conn.execute("UPDATE messages SET superseded_at = ? WHERE id = ?", (now, message_id))
 
     @staticmethod
-    def _metadata_differs(row: sqlite3.Row, msg: MessageIn) -> bool:
+    def _metadata_differs(row: Row, msg: MessageIn) -> bool:
         return (
             row["position"] != msg.position
             or row["model"] != msg.model
@@ -443,7 +443,7 @@ class SyncRun:
     summary: dict
 
 
-def _conversation(row: sqlite3.Row) -> StoredConversation:
+def _conversation(row: Row) -> StoredConversation:
     return _conversation_from_dict(dict(row))
 
 
@@ -452,7 +452,7 @@ def _conversation_from_dict(data: dict) -> StoredConversation:
     return StoredConversation(**data)
 
 
-def _message(row: sqlite3.Row) -> StoredMessage:
+def _message(row: Row) -> StoredMessage:
     data = dict(row)
     data["metadata"] = json.loads(data["metadata"])
     data.pop("content_hash")

@@ -10,9 +10,11 @@ a local MCP server, even if the chat happened in the other app or with a differe
 > ChatRecall saves your conversations automatically, but your memories belong to you.
 > You decide what to retrieve, what to share, and when to use it.
 
-> **Status: early development.** Jan and LM Studio chats are saved automatically while either app has
-> ChatRecall running, and your model can recall chats from both apps in either one. Memory packages are
-> next. See the [roadmap](ROADMAP.md).
+> **Status: early development, and changing direction (2026-12-16).** ChatRecall is becoming the memory of
+> **its own local chat app**, first on the Mac and then on the phone, instead of an add-on for Jan and
+> LM Studio. Its core is being ported from Python to Rust so the same core can run on every device. What's
+> described below still works today; Jan and LM Studio will become a one-time import into the app. See
+> [Where it's going](#where-its-going) and the [roadmap](ROADMAP.md).
 
 ## Principles
 
@@ -21,15 +23,30 @@ a local MCP server, even if the chat happened in the other app or with a differe
 - **Memory only when you ask.** Nothing is injected into your chats automatically. Recall happens through tools your chat app asks you to approve
 - **Lightweight.** Saving and keyword search need no extra AI model
 
-## Planned for v0.1
+## What works today
 
-- Automatic archiving of Jan and LM Studio chats (macOS, Windows, Linux)
+- Automatic archiving of Jan and LM Studio chats
 - Keyword search across all your chats, from the command line or inside your chat app
-- In-chat recall via MCP: `recall_search`, `recall_list`, `recall_conversation`, `recall_context`
-- Reusable "memory packages" sized to fit your model's context
-- Export to JSON, JSONL and Markdown
+- In-chat recall via MCP: `recall_search`, `recall_list`, `recall_conversation`, `recall_context`, and more
+- Reusable "memory packages" sized to fit your model's context, local incognito mode, readable copies
+- Export to JSON, JSONL and Markdown; deletions that really erase and stay erased
 
-Semantic (meaning-based) search and summaries are planned for v0.2.
+## Where it's going
+
+Decided 2026-12-16 (details and open questions in the [roadmap](ROADMAP.md#chatrecall-app)):
+
+- **Our own chat app, with ChatRecall built in as its memory.** Not a fork of Jan. Jan and LM Studio are no
+  longer the target; your existing chats from them come in once, through a one-time import
+- **Models run inside the app** with llama.cpp built in: nothing else to install. Bringing your own model
+  file comes later
+- **Across your devices, your choice:** the Mac is the hub; each other device either uses the hub
+  (Remote), keeps its own copy and syncs (Own copy), or switches between the two (Automatic). No cloud in any mode
+- **A Rust core** shared by every device, ported from today's Python one module at a time behind the
+  existing tests. Step R1 is done: the Rust core now owns every connection to the archive
+- The same promises carry over: local only, no telemetry, nothing saved without your say, deletions that
+  really erase
+
+Semantic (meaning-based) search and summaries are still planned, now using the app's own model engine.
 
 ## Try it (development version)
 
@@ -59,10 +76,17 @@ changed. Chats you delete in an app stay in the archive, marked as deleted in th
 
 ## Development
 
+The core is being ported to Rust (`crates/`), so building ChatRecall needs the Rust toolchain
+([rustup](https://rustup.rs)). The Rust core is built into the package as `chatrecall._core`, and it owns every
+connection to the archive: Python's `sqlite3` never opens it.
+
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # builds the Rust core too
+.venv/bin/maturin develop                                    # rebuild after changing Rust code
 .venv/bin/pytest
+cargo test --workspace
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
+cargo fmt --all --check && cargo clippy --all-targets -- -D warnings
 .venv/bin/python scripts/check_real_jan.py        # optional: check against your real Jan chats (counts only)
 .venv/bin/python scripts/check_real_lmstudio.py   # optional: the same for LM Studio
 ```

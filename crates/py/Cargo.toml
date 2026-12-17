@@ -1,0 +1,18 @@
+[package]
+name = "chatrecall-py"
+description = "Python bindings for chatrecall-core (imported as chatrecall._core)."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+chatrecall-core = { path = "../core" }
+pyo3 = { version = "0.27", features = ["abi3-py311"] }
+
+[features]
+extension-module = ["pyo3/extension-module"]

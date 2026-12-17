@@ -12,13 +12,13 @@ Two kinds, by who wrote them (agreed 2026-11-20, option B):
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from chatrecall.context import tokens
+from chatrecall.core.database import Connection, Row
 from chatrecall.recall import WORD, meaningful_words, strip_markup
 
 MAX_NAME_CHARS = 80
@@ -86,7 +86,7 @@ def _check_name(name: str) -> tuple[str, str]:
     return name, key
 
 
-def _row(r: sqlite3.Row) -> SavedPackage:
+def _row(r: Row) -> SavedPackage:
     meta = json.loads(r["metadata"] or "{}")
     return SavedPackage(
         id=r["id"],
@@ -104,7 +104,7 @@ def _row(r: sqlite3.Row) -> SavedPackage:
     )
 
 
-def get(conn: sqlite3.Connection, ref: str) -> SavedPackage | None:
+def get(conn: Connection, ref: str) -> SavedPackage | None:
     """By name (any capitalization or spacing) or by number."""
     ref = str(ref).strip()
     r = conn.execute("SELECT * FROM memory_items WHERE key = ?", (normalize(ref),)).fetchone()
@@ -113,12 +113,12 @@ def get(conn: sqlite3.Connection, ref: str) -> SavedPackage | None:
     return _row(r) if r else None
 
 
-def all_packages(conn: sqlite3.Connection) -> list[SavedPackage]:
+def all_packages(conn: Connection) -> list[SavedPackage]:
     return [_row(r) for r in conn.execute("SELECT * FROM memory_items ORDER BY updated_at DESC, id DESC")]
 
 
 def save_user(
-    conn: sqlite3.Connection,
+    conn: Connection,
     name: str,
     body: str,
     *,
@@ -152,7 +152,7 @@ def save_user(
 
 
 def save_model(
-    conn: sqlite3.Connection,
+    conn: Connection,
     name: str,
     body: str,
     *,
@@ -207,7 +207,7 @@ def save_model(
     return get(conn, key), existing is not None
 
 
-def approve(conn: sqlite3.Connection, ref: str, *, now: int | None = None) -> SavedPackage:
+def approve(conn: Connection, ref: str, *, now: int | None = None) -> SavedPackage:
     pkg = get(conn, ref)
     if pkg is None:
         raise PackageError(f"No saved package matches {ref!r}. Run `chatrecall package list` to see them.")
@@ -225,7 +225,7 @@ def approve(conn: sqlite3.Connection, ref: str, *, now: int | None = None) -> Sa
     return get(conn, pkg.key)
 
 
-def delete(conn: sqlite3.Connection, ref: str) -> SavedPackage:
+def delete(conn: Connection, ref: str) -> SavedPackage:
     pkg = get(conn, ref)
     if pkg is None:
         raise PackageError(f"No saved package matches {ref!r}. Run `chatrecall package list` to see them.")
@@ -234,7 +234,7 @@ def delete(conn: sqlite3.Connection, ref: str) -> SavedPackage:
     return pkg
 
 
-def for_topic(conn: sqlite3.Connection, topic: str) -> list[SavedPackage]:
+def for_topic(conn: Connection, topic: str) -> list[SavedPackage]:
     """Saved packages about ``topic``: every meaningful word of the package's name (or of its topic) is
     in the topic asked about, or the other way round. Trusted ones first, then newest first."""
     asked = {w.lower() for w in meaningful_words(topic)} or {w.lower() for w in WORD.findall(topic)}

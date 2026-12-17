@@ -6,7 +6,6 @@ Read-only: it looks at paths, sizes and counts. It never opens chat text.
 from __future__ import annotations
 
 import os
-import sqlite3
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -15,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from chatrecall.core import Archive
+from chatrecall.core.database import Connection
 from chatrecall.core.models import INCOGNITO_SQL
 from chatrecall.importers import apps
 
@@ -66,7 +66,7 @@ def _size(paths: list[Path]) -> int:
 
 
 def describe(
-    db_path: Path, conn: sqlite3.Connection | None, overrides: Mapping[str, str | Path | None] | None = None
+    db_path: Path, conn: Connection | None, overrides: Mapping[str, str | Path | None] | None = None
 ) -> DataInfo:
     """Paths, sizes and counts. ``conn`` may be None when the archive doesn't exist yet."""
     usage_log = db_path.parent / "logs" / "mcp-usage.jsonl"

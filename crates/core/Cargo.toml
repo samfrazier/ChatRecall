@@ -1,0 +1,13 @@
+[package]
+name = "chatrecall-core"
+description = "ChatRecall's core: the archive, search and memory. No Python; used by the Python package, and later the apps."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

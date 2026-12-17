@@ -9,7 +9,6 @@ month), don't wrap matches in brackets (models quote them), and don't trust an a
 from __future__ import annotations
 
 import re
-import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -20,6 +19,7 @@ from typing import Any
 from chatrecall import packages
 from chatrecall.context import DEFAULT_BUDGET, MAX_BUDGET, MIN_BUDGET, build_package, tokens
 from chatrecall.core import Archive, SearchHit, StoredConversation, is_incognito
+from chatrecall.core.database import Connection
 from chatrecall.core.search import build_match_query
 from chatrecall.export import app_name
 from chatrecall.mcp.protocol import Tool, ToolError
@@ -65,7 +65,7 @@ ToolHandler = Callable[[dict[str, Any], CallStats], str]
 class Context:
     """What the tools need: the database, which tools are on (to point between them), and a clock."""
 
-    conn_factory: Callable[[], sqlite3.Connection]
+    conn_factory: Callable[[], Connection]
     enabled: Sequence[str] = ALL_TOOLS
     now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000
     max_chars: int = DEFAULT_MAX_CHARS

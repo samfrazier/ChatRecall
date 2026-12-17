@@ -15,11 +15,11 @@ Sizes are in tokens, the units models count text in, estimated as characters ÷ 
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from chatrecall.core import Archive, StoredConversation, StoredMessage
+from chatrecall.core.database import Connection
 from chatrecall.export import app_name
 from chatrecall.recall import PACKAGE_HEADER, chat_word_counts, meaningful_words, rank
 
@@ -72,7 +72,7 @@ def _line(m: StoredMessage, text: str | None = None) -> str:
 
 
 def build_package(
-    conn: sqlite3.Connection,
+    conn: Connection,
     topic: str,
     *,
     budget: int = DEFAULT_BUDGET,

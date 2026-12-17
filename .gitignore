@@ -33,3 +33,9 @@ htmlcov/
 .vscode/
 *.swp
 .env
+
+# --- Rust ---
+/target/
+# the built core, placed next to the Python code by `maturin develop`
+src/chatrecall/_core*.so
+src/chatrecall/_core*.pyd

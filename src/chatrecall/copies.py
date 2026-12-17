@@ -22,12 +22,12 @@ from __future__ import annotations
 import contextlib
 import os
 import re
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from chatrecall.core import Archive
+from chatrecall.core.database import Connection, Row
 from chatrecall.export import app_name, conversation_record, render
 
 FOLDER_NAME = "chats.noindex"
@@ -50,12 +50,12 @@ def folder_for(db_path: Path) -> Path:
     return Path(db_path).parent / FOLDER_NAME
 
 
-def is_on(conn: sqlite3.Connection) -> bool:
+def is_on(conn: Connection) -> bool:
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (SETTING,)).fetchone()
     return bool(row) and row[0] == "on"
 
 
-def _set(conn: sqlite3.Connection, on: bool) -> None:
+def _set(conn: Connection, on: bool) -> None:
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         (SETTING, "on" if on else "off"),
@@ -75,7 +75,7 @@ def file_name(conv_id: int, title: str | None, when_ms: int | None) -> str:
     return f"{date} {safe_name(title)} ({conv_id}).md"
 
 
-def _rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def _rows(conn: Connection) -> list[Row]:
     """Every chat with a signature that changes whenever its copy would."""
     return conn.execute(
         "SELECT c.id, c.source, c.title, COALESCE(c.created_at, c.first_seen_at) AS when_ms,"
@@ -103,7 +103,7 @@ def _unlink(folder: Path, rel: str) -> None:
             path.parent.rmdir()
 
 
-def prune(conn: sqlite3.Connection, folder: Path) -> tuple[int, int]:
+def prune(conn: Connection, folder: Path) -> tuple[int, int]:
     """Remove the copies of chats that aren't in the archive anymore, whether copies are on or off. Returns
     how many were removed and how many couldn't be (they stay listed, so the next save tries again)."""
     removed = failed = 0
@@ -123,7 +123,7 @@ def prune(conn: sqlite3.Connection, folder: Path) -> tuple[int, int]:
     return removed, failed
 
 
-def refresh(conn: sqlite3.Connection, folder: Path) -> Refresh:
+def refresh(conn: Connection, folder: Path) -> Refresh:
     """Bring the copies up to date with the archive. While copies are off, nothing is written, but copies of
     chats deleted from the archive still go."""
     out = Refresh()
@@ -159,12 +159,12 @@ def refresh(conn: sqlite3.Connection, folder: Path) -> Refresh:
     return out
 
 
-def turn_on(conn: sqlite3.Connection, folder: Path) -> Refresh:
+def turn_on(conn: Connection, folder: Path) -> Refresh:
     _set(conn, True)
     return refresh(conn, folder)
 
 
-def turn_off(conn: sqlite3.Connection, folder: Path, *, remove: bool = False) -> int:
+def turn_off(conn: Connection, folder: Path, *, remove: bool = False) -> int:
     """Stop updating the copies. With ``remove``, delete the files ChatRecall wrote (only those).
     Returns how many files were removed."""
     _set(conn, False)
@@ -180,7 +180,7 @@ def turn_off(conn: sqlite3.Connection, folder: Path, *, remove: bool = False) ->
     return removed
 
 
-def count_ours(conn: sqlite3.Connection, folder: Path) -> int:
+def count_ours(conn: Connection, folder: Path) -> int:
     """Copies ChatRecall wrote that are still there (the user may keep other files in the folder)."""
     return sum((folder / rel).is_file() for (rel,) in conn.execute("SELECT path FROM readable_copies"))
 
@@ -189,6 +189,6 @@ def count_files(folder: Path) -> int:
     return sum(1 for _ in folder.glob("*/*.md")) if folder.is_dir() else 0
 
 
-def describe_state(conn: sqlite3.Connection | None, folder: Path) -> tuple[bool, int]:
+def describe_state(conn: Connection | None, folder: Path) -> tuple[bool, int]:
     """(on?, files in the folder), for `where`."""
     return (bool(conn is not None and is_on(conn)), count_files(folder))

@@ -1,0 +1,9 @@
+//! ChatRecall's core, shared by every front end (today the Python package; later the apps).
+//!
+//! It is ported from Python one module at a time (see ROADMAP, "Porting the core to Rust"). Every
+//! connection to the archive is opened here, with the SQLite bundled into this crate: two different
+//! SQLite copies in one process release each other's file locks, so nothing else may open the archive.
+
+pub mod database;
+
+pub use rusqlite;

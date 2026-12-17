@@ -8,7 +8,6 @@ from __future__ import annotations
 import io
 import json
 import shutil
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -89,7 +88,7 @@ def test_a_failing_copy_never_stops_the_erase(env, monkeypatch, capsys):
 
 
 def test_delete_says_when_the_erase_was_blocked(env, capsys):
-    other = sqlite3.connect(env.db, isolation_level=None)  # e.g. a chat app's server in mid-read
+    other = database.connect(env.db)  # e.g. a chat app's server in mid-read
     other.execute("BEGIN")
     other.execute("SELECT COUNT(*) FROM messages").fetchone()
     assert env("delete", "2", "--yes") == 1
