@@ -333,6 +333,14 @@ copies of the same logic never live longer than one step. Bindings for Swift and
 
 - **R1 — Database and connection:** Rust owns every connection (option B above): opening, creating and upgrading the
   archive, the schema, the connection settings, and the small sqlite3-style connection Python uses. The data types move with R2
+  **R1 results (2026-12-16): done** on branch `rust-r1-connection`. `crates/core` opens the archive, applies its settings and
+  upgrades (schema v1–v6 unchanged) with SQLite 3.55.0 bundled; `crates/py` gives Python a connection with the part of the
+  sqlite3 API ChatRecall uses, raising sqlite3's own exception classes. The build moved from hatchling to maturin; CI builds
+  the core and runs `cargo fmt`, `clippy` and `cargo test`. A guard makes the whole test suite fail if Python's sqlite3 opens
+  anything, and a regression test checks that a write lock survives another connection opening and closing. 319 Python
+  and 3 Rust tests pass. A copy of the real archive read identically through the old and new code (chats, messages,
+  search scores and snippets, summaries, `where`, context packages). Rows are read in full when a statement runs (fine
+  for ChatRecall's queries; revisit if a query ever returns very many rows)
 - **R2 — Archive and data types:** saving chats, revisions, deletions (`forgotten_chats`, secure erase, ID never reused), restore
 - **R3 — Search:** building the full-text query and the search itself
 - **R4 — Memory logic:** recall ranking, lookup and incognito rules, context packages, saved packages
