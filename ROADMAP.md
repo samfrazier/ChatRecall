@@ -242,6 +242,64 @@ take over within one round.
   - Only available while that server is running; everything else keeps working without it
   - In chat, the model the user is talking to can summarize recall results directly, so saved summaries are a convenience, not a requirement
 
+## Proposed — ChatRecall app across devices
+Proposed 2026-12-16, **not agreed yet**. Nothing here starts until it is reviewed and Phase 6 is done.
+
+**Idea:** a small chat app of our own with ChatRecall built in as its memory, working on the Mac and the phone. It is not a
+fork of Jan: forking would mean a Rust/TypeScript rewrite of the memory layer, merging Jan's fast-moving upstream
+forever, two memory systems (Jan has added its own memory notes), and an unsettled license question. The app uses a model
+engine the user already has (llama.cpp, Ollama, or LM Studio's or Jan's local server) and does not ship its own. ChatRecall
+keeps working with Jan and LM Studio as it does today; the app is one more place chats come from.
+
+### How devices work together: the user picks
+One device is the **hub** (normally the Mac, running the Phase 6 service). Every other device picks a mode in its settings:
+
+| Mode | Where the memory is | Works when the hub is unreachable? |
+|---|---|---|
+| **Remote** | Only on the hub; the device asks the hub | No |
+| **Own copy** | A full copy on the device, synced with the hub when both can reach each other | Yes (recall from its copy) |
+| **Automatic** | A copy on the device; uses the hub when reachable, its own copy otherwise | Yes |
+
+The app looks and behaves the same in every mode; only where the memory comes from changes. The mode can be changed later:
+switching to Remote offers to erase the device's copy, and switching to Own copy downloads it.
+
+### Ground rules
+- **No cloud, in any mode.** Devices talk directly, on the home network or through a private link the user sets up
+  (e.g. Tailscale). No ChatRecall server exists. If a relay is ever offered, it only sees encrypted data
+- **Devices pair explicitly** (a code or QR shown on the hub); an unpaired device gets nothing. Unpairing a device removes
+  its access, and in Own copy mode offers to erase its copy
+- **Sync-ready data from day one**, even though syncing ships last: every chat and memory item records which device made it,
+  changes are kept as a log (added / edited / deleted), and deletions leave a record (as `forgotten_chats` does today), so
+  a chat deleted on one device is deleted on all of them and never comes back from a device that was offline
+- **Never sync the database file itself** (iCloud/Dropbox can corrupt a live SQLite file, see Phase 6); devices exchange the change log
+- **Existing promises carry over:** tools only read unless turned on, model saves need approval, incognito chats are never
+  saved or synced, deletions really erase
+- Own copy mode puts all of the user's chats on that device; the app says so plainly when the mode is picked
+
+### Possible steps
+- **Step 0 — Decide:** review this section; settle the open questions below
+- **Step 1 — Sync-ready storage:** schema change for device IDs, the change log and deletion records, on the current
+  archive. No sync yet. Useful on its own: the log makes "what changed since…" questions cheap
+- **Step 2 — Mac agent app:** chat window plus built-in memory, on the Phase 6 service, talking to a local model engine.
+  Chats made in it are saved like Jan's and LM Studio's
+- **Step 3 — Remote mode:** pairing, and the phone (or another computer) using the hub over the local network or a private link
+- **Step 4 — Own copy mode, then Automatic:** sync through the change log; a conflict rule (below); re-sync after long offline gaps
+- **Step 5 — Optional on-device model on the phone:** only after a test shows a ~4B model handles recall acceptably on a phone
+  (speed, battery, heat)
+
+**Done when (for the whole plan):** on a Mac and a phone, a chat saved on one is recallable on the other in every mode the
+user picks; a chat deleted on either is gone on both, including after one was offline; and nothing ever leaves the user's devices.
+
+### Open questions
+- **What the agent does:** memory-first chat only (recall and saving), or later also actions (files, reminders, web)? On
+  2026-12-12 the answer was "neither for now"; this plan assumes memory-first chat only
+- **Phone platform first:** iPhone, Android, or a web page the hub serves (works on both, no app store, Remote mode only)
+- **App technology:** a native app per platform, or one cross-platform toolkit; and whether the hub's interface is a local web page
+- **Conflict rule** for a memory package edited on two devices while apart: keep both and show them, or newest wins
+- **Which settings follow the user** to every device (incognito marker, tool switches) and which stay per device (mode, data folder)
+- **Audience:** a tool for the owner, or something others install; it decides how much polish, packaging and support it needs
+- **Relationship to Jan and LM Studio:** keep supporting them as first-class sources (assumed), or let the app become the main place to chat
+
 ## Later
 - Ollama clients (starting with ones that save their own chat history)
 - Optional encryption at rest
