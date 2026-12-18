@@ -6,7 +6,7 @@ Steps A–C are done; the rest of Phase 6 is re-scoped for the app and Phase 7 i
 [docs/design.md](docs/design.md).
 
 **2026-12-18: this repository is the memory engine for the Frazy AI project.** The Rust port (R1–R8) is done. The app
-itself lives in its own repository, [frazyai/frazy](https://github.com/frazyai/frazy) (created 2026-12-18), which starts
+itself lives in its own repository, [frazyai/frazyai](https://github.com/frazyai/frazyai) (created 2026-12-18), which starts
 with an F0 trial (the bundled model engine, a Tauri vs SwiftUI comparison for the screens, and calling this core from
 outside Python). The app plan moved there; see [The Frazy app](#the-frazy-app) and the "Frazy app" row under Decisions
 for what stays here and what moves.
@@ -24,7 +24,7 @@ for what stays here and what moves.
 | Supported apps | *Changed 2026-12-16:* **our own app only**; Jan and LM Studio as a one-time import. Before: Jan and LM Studio in v0.1; Ollama clients later |
 | Name | **ChatRecall** (package and command `chatrecall`). Renamed from LocalRecall to avoid confusion with [mudler/LocalRecall](https://github.com/mudler/LocalRecall); PyPI name free as of 2026-11-17, publish before or at v0.1 to keep it |
 | License | **AGPL-3.0-only**, with a contributor license agreement ([CLA.md](CLA.md)) (decided 2026-12-17; MIT before, never published). Open source, but copies must stay open, including ones run as a service. The CLA keeps app-store releases and dual (commercial) licensing possible. Every source file carries an SPDX tag, checked by a test. Names and logos are protected by trademark, not by the license |
-| Frazy app | **Its own repository, open source under AGPL-3.0-only** with the same CLA (decided 2026-12-18). **Stays here:** the Rust memory core, the memory tool definitions, sync-ready storage (device IDs, change log, deletion records), the data folder and `move`, the CLI, the MCP server and the importers. **Moves to Frazy:** the screens, the bundled llama.cpp engine and model manager, the hub service (Phase 6 D and F), pairing and sync between devices, and the phone apps. The app uses this core as a tagged git dependency (first `v0.1.0-alpha.1`). Lives at [frazyai/frazy](https://github.com/frazyai/frazy), in the `frazyai` organization, public from the first commit (2026-12-18) |
+| Frazy app | **Its own repository, open source under AGPL-3.0-only** with the same CLA (decided 2026-12-18). **Stays here:** the Rust memory core, the memory tool definitions, sync-ready storage (device IDs, change log, deletion records), the data folder and `move`, the CLI, the MCP server and the importers. **Moves to Frazy:** the screens, the bundled llama.cpp engine and model manager, the hub service (Phase 6 D and F), pairing and sync between devices, and the phone apps. The app uses this core as a tagged git dependency (first `v0.1.0-alpha.1`). Lives at [frazyai/frazyai](https://github.com/frazyai/frazyai), in the `frazyai` organization, public from the first commit (2026-12-18) |
 | GitHub repo | **Public** (as of 2026-12-18; the plan was private until v0.1, and it went public earlier, under the AGPL and the [CLA](CLA.md)), under the owner's personal account (the `ChatRecall` organization name is taken; `chat-recall` is free if one is ever needed). Created with docs only before Phase 1 |
 | Tools and side effects | **Tools only read, unless you turn one on.** Every MCP tool only reads the archive. A tool that changes anything (saving a memory package, writing an export file) is off until the user enables it, so a model can never change anything they haven't allowed (agreed 2026-11-19) |
 | Your data in the code | **Never.** Tests, fixtures and docs use made-up examples, never the owner's chats or what they typed in test chats. Before every commit, the new content is scanned against the real archive (chat titles and message passages, compared without printing them) plus paths, names and emails (agreed 2026-11-19) |
@@ -278,8 +278,8 @@ instruction telling them to look things up, so the app's own instructions should
   - In chat, the model the user is talking to can summarize recall results directly, so saved summaries are a convenience, not a requirement
 
 ## The Frazy app
-**Moved 2026-12-18** to its own repository, [frazyai/frazy](https://github.com/frazyai/frazy), with its
-[roadmap](https://github.com/frazyai/frazy/blob/main/ROADMAP.md): the app's idea, how devices work together, its ground
+**Moved 2026-12-18** to its own repository, [frazyai/frazyai](https://github.com/frazyai/frazyai), with its
+[roadmap](https://github.com/frazyai/frazyai/blob/main/ROADMAP.md): the app's idea, how devices work together, its ground
 rules, its steps (starting with the F0 trial), the defender and the open Step 0 questions. Frazy uses this core as a
 tagged git dependency, starting at `v0.1.0-alpha.1`. What stays here is the core work the app plan asked for: the port
 to Rust and sync-ready storage, below.
