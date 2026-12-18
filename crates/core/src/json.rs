@@ -35,52 +35,134 @@ impl Json {
 }
 
 // ---------------------------------------------------------------------------------------------- dump
-/// `json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`.
+/// How `json.dumps` was called: the archive, saved packages and exports each used different arguments.
+#[derive(Debug, Clone, Copy)]
+pub struct Style {
+    pub sort_keys: bool,
+    pub ensure_ascii: bool,
+    /// `indent=N`: items on their own lines, and "," between them (Python's default with an indent).
+    pub indent: Option<usize>,
+    /// Between items and between a key and its value, when not indented.
+    pub item_sep: &'static str,
+    pub key_sep: &'static str,
+}
+
+/// `json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`: how the archive stores JSON.
+pub const ARCHIVE: Style = Style {
+    sort_keys: true,
+    ensure_ascii: false,
+    indent: None,
+    item_sep: ",",
+    key_sep: ":",
+};
+/// Plain `json.dumps(value)`: saved packages' metadata.
+pub const PLAIN: Style = Style {
+    sort_keys: false,
+    ensure_ascii: true,
+    indent: None,
+    item_sep: ", ",
+    key_sep: ": ",
+};
+/// `json.dumps(value, ensure_ascii=False)`: JSONL exports.
+pub const UNICODE: Style = Style {
+    sort_keys: false,
+    ensure_ascii: false,
+    indent: None,
+    item_sep: ", ",
+    key_sep: ": ",
+};
+/// `json.dumps(value, ensure_ascii=False, indent=2)`: JSON exports.
+pub const PRETTY: Style = Style {
+    sort_keys: false,
+    ensure_ascii: false,
+    indent: Some(2),
+    item_sep: ",",
+    key_sep: ": ",
+};
+
+/// `json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`, as the archive stores it.
 pub fn dump(value: &Json) -> String {
-    let mut out = String::new();
-    write_value(&mut out, value);
-    out
+    dump_with(value, &ARCHIVE)
 }
 
 /// Plain `json.dumps(value)`: keys in their own order, `", "` and `": "` between items, and every character
-/// outside printable ASCII escaped (`\u00e9`, surrogate pairs above U+FFFF). Saved packages store their
-/// metadata this way.
+/// outside printable ASCII escaped (`\u00e9`, surrogate pairs above U+FFFF). Saved packages store metadata so.
 pub fn dump_plain(value: &Json) -> String {
+    dump_with(value, &PLAIN)
+}
+
+pub fn dump_with(value: &Json, style: &Style) -> String {
     let mut out = String::new();
-    write_plain(&mut out, value);
+    write_styled(&mut out, value, style, 0);
     out
 }
 
-fn write_plain(out: &mut String, value: &Json) {
-    match value {
-        Json::Str(s) => write_str_ascii(out, s),
-        Json::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                write_plain(out, item);
-            }
-            out.push(']');
-        }
-        Json::Object(items) => {
-            out.push('{');
-            for (i, (k, v)) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                write_str_ascii(out, k);
-                out.push_str(": ");
-                write_plain(out, v);
-            }
-            out.push('}');
-        }
-        scalar => write_value(out, scalar),
+fn newline(out: &mut String, style: &Style, level: usize) {
+    if let Some(n) = style.indent {
+        out.push('\n');
+        out.extend(std::iter::repeat_n(' ', n * level));
     }
 }
 
-fn write_str_ascii(out: &mut String, s: &str) {
+fn write_styled(out: &mut String, value: &Json, style: &Style, level: usize) {
+    let item_sep = if style.indent.is_some() {
+        ","
+    } else {
+        style.item_sep
+    };
+    match value {
+        Json::Null => out.push_str("null"),
+        Json::Bool(true) => out.push_str("true"),
+        Json::Bool(false) => out.push_str("false"),
+        Json::Int(i) => {
+            let _ = write!(out, "{i}");
+        }
+        Json::BigInt(digits) => out.push_str(digits),
+        Json::Float(f) => out.push_str(&python_float_repr(*f)),
+        Json::Str(s) => write_string(out, s, style.ensure_ascii),
+        Json::Array(items) => {
+            if items.is_empty() {
+                out.push_str("[]");
+                return;
+            }
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(item_sep);
+                }
+                newline(out, style, level + 1);
+                write_styled(out, item, style, level + 1);
+            }
+            newline(out, style, level);
+            out.push(']');
+        }
+        Json::Object(items) => {
+            if items.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            let mut ordered: Vec<&(String, Json)> = items.iter().collect();
+            if style.sort_keys {
+                // Python sorts str keys by code point; UTF-8 byte order is the same order.
+                ordered.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+            }
+            out.push('{');
+            for (i, (k, v)) in ordered.into_iter().enumerate() {
+                if i > 0 {
+                    out.push_str(item_sep);
+                }
+                newline(out, style, level + 1);
+                write_string(out, k, style.ensure_ascii);
+                out.push_str(style.key_sep);
+                write_styled(out, v, style, level + 1);
+            }
+            newline(out, style, level);
+            out.push('}');
+        }
+    }
+}
+
+fn write_string(out: &mut String, s: &str, ensure_ascii: bool) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -91,13 +173,16 @@ fn write_str_ascii(out: &mut String, s: &str) {
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            ' '..='~' => out.push(c),
-            c => {
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c if ensure_ascii && !(' '..='~').contains(&c) => {
                 let mut units = [0u16; 2];
                 for u in c.encode_utf16(&mut units) {
                     let _ = write!(out, "\\u{:04x}", u);
                 }
             }
+            c => out.push(c),
         }
     }
     out.push('"');
@@ -117,65 +202,29 @@ impl Json {
             Json::Object(o) => !o.is_empty(),
         }
     }
-}
 
-fn write_value(out: &mut String, value: &Json) {
-    match value {
-        Json::Null => out.push_str("null"),
-        Json::Bool(true) => out.push_str("true"),
-        Json::Bool(false) => out.push_str("false"),
-        Json::Int(i) => {
-            let _ = write!(out, "{i}");
-        }
-        Json::BigInt(digits) => out.push_str(digits),
-        Json::Float(f) => out.push_str(&python_float_repr(*f)),
-        Json::Str(s) => write_str(out, s),
-        Json::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_value(out, item);
-            }
-            out.push(']');
-        }
-        Json::Object(items) => {
-            let mut sorted: Vec<&(String, Json)> = items.iter().collect();
-            // Python sorts str keys by code point; UTF-8 byte order is the same order.
-            sorted.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-            out.push('{');
-            for (i, (k, v)) in sorted.into_iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_str(out, k);
-                out.push(':');
-                write_value(out, v);
-            }
-            out.push('}');
+    /// Python's `str(value)` for the scalars an f-string shows (`None`, `True`, numbers, text).
+    pub fn py_str(&self) -> String {
+        match self {
+            Json::Null => "None".into(),
+            Json::Bool(true) => "True".into(),
+            Json::Bool(false) => "False".into(),
+            Json::Int(i) => i.to_string(),
+            Json::BigInt(d) => d.clone(),
+            Json::Float(f) => python_float_repr(*f)
+                .replace("Infinity", "inf")
+                .replace("NaN", "nan"),
+            Json::Str(s) => s.clone(),
+            other => dump_with(other, &UNICODE),
         }
     }
-}
 
-fn write_str(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::Str(s) => Some(s),
+            _ => None,
         }
     }
-    out.push('"');
 }
 
 /// Python's `repr(float)` (and so `json.dumps`): the shortest digits that read back as the same number,
