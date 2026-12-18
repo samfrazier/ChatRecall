@@ -1,0 +1,3 @@
+# Keep the frozen reference copy of the old Python code (the spec for the comparison tests) out of
+# GitHub's language statistics: it is never run by the product.
+tests/reference/** linguist-vendored

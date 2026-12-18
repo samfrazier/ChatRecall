@@ -6,7 +6,7 @@ build-backend = "maturin"
 [project]
 name = "chatrecall"
 version = "0.0.1.dev0"
-description = "Your local LLM chats (Jan, LM Studio), saved automatically and recallable from any app. 100% local."
+description = "The memory engine for Frazy AI: your AI chats in one private, searchable archive, recalled when you ask. 100% local."
 readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE", "NOTICE"]

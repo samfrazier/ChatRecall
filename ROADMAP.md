@@ -5,6 +5,11 @@ our own chat app, and Jan and LM Studio are no longer used (see [ChatRecall app]
 Steps A–C are done; the rest of Phase 6 is re-scoped for the app and Phase 7 is dropped. Design background is in
 [docs/design.md](docs/design.md).
 
+**2026-12-18: this repository is the memory engine for the Frazy AI project.** The Rust port (R1–R8) is done. The app
+itself moves to its own repository, Frazy, which starts with an F0 trial (the bundled model engine, a Tauri vs SwiftUI
+comparison for the screens, and calling this core from outside Python). When it is created, the [ChatRecall app](#chatrecall-app)
+section below moves there. See the "Frazy app" row under Decisions for what stays here and what moves.
+
 ## Decisions
 
 | Topic | Decision |
@@ -18,7 +23,8 @@ Steps A–C are done; the rest of Phase 6 is re-scoped for the app and Phase 7 i
 | Supported apps | *Changed 2026-12-16:* **our own app only**; Jan and LM Studio as a one-time import. Before: Jan and LM Studio in v0.1; Ollama clients later |
 | Name | **ChatRecall** (package and command `chatrecall`). Renamed from LocalRecall to avoid confusion with [mudler/LocalRecall](https://github.com/mudler/LocalRecall); PyPI name free as of 2026-11-17, publish before or at v0.1 to keep it |
 | License | **AGPL-3.0-only**, with a contributor license agreement ([CLA.md](CLA.md)) (decided 2026-12-17; MIT before, never published). Open source, but copies must stay open, including ones run as a service. The CLA keeps app-store releases and dual (commercial) licensing possible. Every source file carries an SPDX tag, checked by a test. Names and logos are protected by trademark, not by the license |
-| GitHub repo | **Private until v0.1**, under the owner's personal account (the `ChatRecall` organization name is taken; `chat-recall` is free if one is ever needed). Created with docs only before Phase 1 |
+| Frazy app | **Its own repository, open source under AGPL-3.0-only** with the same CLA (decided 2026-12-18). **Stays here:** the Rust memory core, the memory tool definitions, sync-ready storage (device IDs, change log, deletion records), the data folder and `move`, the CLI, the MCP server and the importers. **Moves to Frazy:** the screens, the bundled llama.cpp engine and model manager, the hub service (Phase 6 D and F), pairing and sync between devices, and the phone apps. The app uses this core as a tagged git dependency. Where the repository lives (a `frazyai`-style organization or the owner's account) is decided when it is created |
+| GitHub repo | **Public** (as of 2026-12-18; the plan was private until v0.1, and it went public earlier, under the AGPL and the [CLA](CLA.md)), under the owner's personal account (the `ChatRecall` organization name is taken; `chat-recall` is free if one is ever needed). Created with docs only before Phase 1 |
 | Tools and side effects | **Tools only read, unless you turn one on.** Every MCP tool only reads the archive. A tool that changes anything (saving a memory package, writing an export file) is off until the user enables it, so a model can never change anything they haven't allowed (agreed 2026-11-19) |
 | Your data in the code | **Never.** Tests, fixtures and docs use made-up examples, never the owner's chats or what they typed in test chats. Before every commit, the new content is scanned against the real archive (chat titles and message passages, compared without printing them) plus paths, names and emails (agreed 2026-11-19) |
 | Version numbers | **Semantic Versioning, starting at 0.1.** 0.x means "still taking shape": commands, tool names and the settings format may still change. **1.0** comes once they've held steady in real use (likely after v0.2); from then on nothing users rely on breaks without a 2.0. The archive database always upgrades in place, at any version (agreed 2026-11-19) |
