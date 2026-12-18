@@ -1,6 +1,6 @@
 # Contributing to ChatRecall
 
-Thank you for helping. The repository is private for now; this guide is ready for when it opens.
+Thank you for helping. This guide explains how to contribute.
 
 ## Before you start
 
