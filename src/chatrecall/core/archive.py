@@ -68,6 +68,18 @@ class Archive:
     def forgotten(self) -> list[Row]:
         return _core.archive_forgotten(self.conn)
 
+    def device_id(self) -> str:
+        """This archive's device ID, made once; moving the data folder keeps it."""
+        return _core.archive_device_id(self.conn)
+
+    def latest_change(self) -> int:
+        """The newest change's number in the change log (0 if nothing has changed since it began)."""
+        return _core.archive_latest_change(self.conn)
+
+    def changes(self, since: int = 0, *, limit: int | None = None) -> list[Row]:
+        """The change log after number ``since``, oldest first: IDs and times only, never text."""
+        return _core.archive_changes(self.conn, since, limit)
+
     def restore(self, conversation_id: int) -> bool:
         """Let a deleted chat be saved again by the next sync, if its app still has it."""
         return _core.archive_restore(self.conn, conversation_id)

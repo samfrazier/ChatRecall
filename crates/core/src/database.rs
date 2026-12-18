@@ -10,13 +10,14 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// The schema, one script per version (v1 first).
-pub const MIGRATIONS: [&str; 6] = [
+pub const MIGRATIONS: [&str; 7] = [
     include_str!("../schema/v1.sql"),
     include_str!("../schema/v2.sql"),
     include_str!("../schema/v3.sql"),
     include_str!("../schema/v4.sql"),
     include_str!("../schema/v5.sql"),
     include_str!("../schema/v6.sql"),
+    include_str!("../schema/v7.sql"),
 ];
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 

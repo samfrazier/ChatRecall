@@ -172,6 +172,56 @@ pub fn archive_forgotten(py: Python<'_>, conn: &Connection) -> PyResult<Vec<Py<c
         .collect()
 }
 
+/// This archive's device ID (made once, kept when the data folder moves).
+#[pyfunction]
+pub fn archive_device_id(py: Python<'_>, conn: &Connection) -> PyResult<String> {
+    run(py, conn, chatrecall_core::changes::device_id)
+}
+
+/// The newest change's number in the change log, 0 if none.
+#[pyfunction]
+pub fn archive_latest_change(py: Python<'_>, conn: &Connection) -> PyResult<i64> {
+    run(py, conn, chatrecall_core::changes::latest)
+}
+
+/// The change log after number `since`, oldest first, as `Row` objects: id, device, at, kind, uid, chat,
+/// action, local_id, chat_id.
+#[pyfunction]
+#[pyo3(signature = (conn, since = 0, limit = None))]
+pub fn archive_changes(
+    py: Python<'_>,
+    conn: &Connection,
+    since: i64,
+    limit: Option<i64>,
+) -> PyResult<Vec<Py<crate::Row>>> {
+    let rows = run(py, conn, move |c| {
+        chatrecall_core::changes::since(c, since, limit)
+    })?;
+    let names = std::sync::Arc::new(
+        [
+            "id", "device", "at", "kind", "uid", "chat", "action", "local_id", "chat_id",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    rows.into_iter()
+        .map(|x| {
+            let values = vec![
+                x.id.into_pyobject(py)?.into_any().unbind(),
+                x.device.into_pyobject(py)?.into_any().unbind(),
+                x.at.into_pyobject(py)?.into_any().unbind(),
+                x.kind.into_pyobject(py)?.into_any().unbind(),
+                x.uid.into_pyobject(py)?.into_any().unbind(),
+                x.chat.into_pyobject(py)?.into_any().unbind(),
+                x.action.into_pyobject(py)?.into_any().unbind(),
+                x.local_id.into_pyobject(py)?.into_any().unbind(),
+                x.chat_id.into_pyobject(py)?.into_any().unbind(),
+            ];
+            Py::new(py, crate::Row::new(names.clone(), values))
+        })
+        .collect()
+}
+
 #[pyfunction]
 pub fn archive_restore(py: Python<'_>, conn: &Connection, conversation_id: i64) -> PyResult<bool> {
     run(py, conn, move |c| core::restore(c, conversation_id))
@@ -387,6 +437,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(archive_is_forgotten, m)?)?;
     m.add_function(wrap_pyfunction!(archive_forgotten, m)?)?;
     m.add_function(wrap_pyfunction!(archive_restore, m)?)?;
+    m.add_function(wrap_pyfunction!(archive_device_id, m)?)?;
+    m.add_function(wrap_pyfunction!(archive_latest_change, m)?)?;
+    m.add_function(wrap_pyfunction!(archive_changes, m)?)?;
     m.add_function(wrap_pyfunction!(archive_erase_leftovers, m)?)?;
     m.add_function(wrap_pyfunction!(archive_get_conversation, m)?)?;
     m.add_function(wrap_pyfunction!(archive_get_conversation_by_id, m)?)?;

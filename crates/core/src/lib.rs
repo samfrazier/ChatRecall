@@ -6,6 +6,7 @@
 //! SQLite copies in one process release each other's file locks, so nothing else may open the archive.
 
 pub mod archive;
+pub mod changes;
 pub mod context;
 pub mod copies;
 pub mod database;

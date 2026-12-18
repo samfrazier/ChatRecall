@@ -71,6 +71,7 @@ chatrecall package save garden script      # save it for reuse (also: list, show
 chatrecall copies on               # keep a readable Markdown file of every chat, updated automatically
 chatrecall where                   # where your data is saved and where chats are read from
 chatrecall open                    # open the data folder
+chatrecall changes                 # what was added, edited or deleted, in order (IDs and times, no text)
 chatrecall mcp-config jan          # settings to add ChatRecall in Jan (see docs/setup.md)
 ```
 
