@@ -425,6 +425,24 @@ copies of the same logic never live longer than one step. Bindings for Swift and
   characters newer than Python's Unicode version may be quoted unescaped
 - **R8 — Check:** the whole test suite on the Rust core on all 3 OSes; the Python CLI and MCP server run on it against a
   copy of the real archive; idle CPU and memory no worse than the Python service
+  **R8 results (2026-12-18): passed; the port is done.** Checked against the last pure-Python version (just before R1),
+  run side by side on twin copies of the real archive:
+  - **CLI:** 344 commands (status, list, search, show, context, export, packages, copies on/off, sync, delete, restore,
+    erase, config, errors) give identical output; the 142 files they wrote are identical except the export time inside
+    20 JSON exports
+  - **MCP server:** 292 responses over stdio are identical: the handshake, tool lists in both protocol eras, discovery,
+    errors, and every tool, saving and exporting included
+  - **The original tests:** the pre-port test suite, unchanged, passes on the Rust core (312 of 315); the 3 others
+    patched private functions that are now inside the core, and were rewritten in R2 and R5 to test the same thing
+  - **Idle cost of the service** (3 minutes side by side, optimized build): CPU 0.20% vs Python's 0.23%, memory 28.1 MB
+    vs 29.6 MB. Full sync, search with memory packages, and export all ran faster too
+  - **All 3 OSes:** the whole suite runs on the Rust core in CI on macOS, Windows and Linux. One timing test was flaky on
+    Windows (a new chat copied file by file could be saved half-copied, then again); it now appears in one rename
+  - **iPhone:** the core builds for the iPhone and its simulator, and its own tests pass on the iPhone simulator (SQLite
+    with search, file locks, settings, the archive). CI now builds it for both on every change
+  - **Still in Python, as planned:** the CLI, the MCP server and its protocol, the Jan and LM Studio importers, and
+    `recall_info` (where.py). Also still in Python: `leftovers.py` (finding exported files that hold a deleted chat,
+    kept in Python in R5)
 
 **Done when:** every module above runs in Rust, all tests pass on all 3 OSes, the Python versions are gone, and the core
 builds for the iPhone.

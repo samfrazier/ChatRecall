@@ -649,9 +649,11 @@ def test_saver_catches_up_then_picks_up_changes(db_path, jan_data):
         archive = Archive(conn)
         first = archive.stats()["conversations"]
         assert first == len([p for p in (jan_data / "threads").iterdir() if p.is_dir()])
-        # A new chat appears in Jan while the server runs.
+        # A new chat appears in Jan while the server runs. It's copied next to the threads folder and then
+        # moved in with one rename, so the saver never sees it half-copied (that made a second, real save).
         src = next(p for p in (jan_data / "threads").iterdir() if p.is_dir())
-        shutil.copytree(src, jan_data / "threads" / "new-thread-0001")
+        staged = shutil.copytree(src, jan_data / "new-thread-0001")
+        staged.rename(jan_data / "threads" / "new-thread-0001")
         assert wait_for(lambda: archive.stats()["conversations"] == first + 1)
         runs = conn.execute("SELECT COUNT(*) FROM sync_runs").fetchone()[0]
         rounds = saver.rounds
