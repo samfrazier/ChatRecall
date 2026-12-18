@@ -37,7 +37,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.11", "3.13"]
         exclude:
-          # macOS minutes cost 10x on private repos; 3.11 is covered on Linux and Windows.
+          # 3.11 is covered on Linux and Windows.
           - os: macos-latest
             python-version: "3.11"
     runs-on: ${{ matrix.os }}
@@ -53,3 +53,14 @@ jobs:
       - run: python -c "from chatrecall import _core; print('SQLite (bundled in the core)', _core.sqlite_version())"
       - run: cargo test --workspace
       - run: python -m pytest -q
+
+  # The app will run the core on the iPhone: it must keep building there (R8 ran its tests on the simulator).
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - run: cargo build -p chatrecall-core --release --target aarch64-apple-ios
+      - run: cargo build -p chatrecall-core --release --target aarch64-apple-ios-sim
