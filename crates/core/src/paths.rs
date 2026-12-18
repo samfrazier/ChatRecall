@@ -86,7 +86,9 @@ pub fn expanduser(path: &Path) -> PathBuf {
 /// separators and `.` parts dropped, no trailing separator; on Windows, backslashes.
 pub fn normalize(path: &Path) -> PathBuf {
     if cfg!(windows) {
-        let out: PathBuf = path.components().collect();
+        // Forward slashes count as separators everywhere, also in a `//server/share` start.
+        let slashed = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
+        let out: PathBuf = slashed.components().collect();
         return if out.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {

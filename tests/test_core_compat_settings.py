@@ -88,7 +88,7 @@ INTERVALS = [
     "0x10",
 ]
 FOLDERS = [*ODD_VALUES, "/abs", "/abs//x/./y/", "//two/slashes", "///three", "relative/x", "~", "~/sub",
-           "~//sub/", " /lead", "/trail ", "/ünï/çødé", "C:/win", "C:\\win"]  # fmt: skip
+           "~//sub/", " /lead", "/trail ", "/ünï/çødé", "C:/win", "C:\\win", "C:/a//b/./c/", "//server/share/x", "\\\\server\\share"]  # fmt: skip
 VERSIONS = [*ODD_VALUES, 3, 99, 10**15]
 
 
@@ -157,7 +157,10 @@ def test_a_lone_surrogate_is_refused(tmp_path):
     path = tmp_path / "settings.json"
     path.write_bytes(b'{"jan_folder": "/\\ud800"}')
     assert outcome(st.load, path) == ("error", py_settings._problem(path, "isn't valid JSON").args[0])
-    assert outcome(py_settings.load, path)[2] == Path("/\ud800")
+    old = outcome(py_settings.load, path)
+    assert old != outcome(st.load, path)
+    if os.name != "nt":  # on Windows "/..." isn't a full path, so Python refuses it for that reason instead
+        assert old[2] == Path("/\ud800")
 
 
 def test_reading_matches_when_the_file_cant_be_read(tmp_path):
@@ -205,7 +208,7 @@ def test_writing_matches_byte_for_byte(tmp_path):
         assert a.read_bytes() == b.read_bytes(), a.read_text()
         assert new.exists == old.exists
         written += results[0] == "saved"
-    assert written > 100
+    assert written > 50  # fewer on Windows, where "/abs" isn't a full path
 
 
 def test_a_new_file_and_its_folder_are_made_alike(tmp_path):
@@ -275,8 +278,8 @@ def test_resolving_matches(tmp_path):
         data = {
             k: v
             for k, v in {
-                "data_folder": rnd.choice([None, "/saved", "~/saved"]),
-                "jan_folder": rnd.choice([None, "/saved-jan"]),
+                "data_folder": rnd.choice([None, str(tmp_path / "saved"), "~/saved"]),
+                "jan_folder": rnd.choice([None, str(tmp_path / "saved-jan")]),
                 "interval": rnd.choice([None, 30, 2.5]),
                 "mirror_deletions": rnd.choice([None, True, False]),
             }.items()
