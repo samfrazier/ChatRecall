@@ -11,6 +11,7 @@ mod memory;
 mod models;
 mod search;
 mod settings;
+mod tools;
 
 use std::sync::{Arc, Mutex};
 
@@ -677,6 +678,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     files::register(m)?;
     // Settings, the saver lock and the data folder (R6)
     settings::register(m)?;
+    // The recall tools (R7)
+    tools::register(m)?;
     m.add_function(wrap_pyfunction!(app_name, m)?)?;
     Ok(())
 }

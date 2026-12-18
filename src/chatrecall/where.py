@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from chatrecall import _core
 from chatrecall.core import Archive
 from chatrecall.core.database import Connection
 from chatrecall.core.models import INCOGNITO_SQL
@@ -54,12 +55,12 @@ class DataInfo:
         return sum(a.chats for a in self.apps)
 
 
-EXPORTS_FOLDER_NAME = "exports"
+EXPORTS_FOLDER_NAME: str = _core.EXPORTS_FOLDER_NAME
 
 
 def exports_folder(db_path: Path) -> Path:
     """Where recall_export writes files (and nowhere else)."""
-    return Path(db_path).parent / EXPORTS_FOLDER_NAME
+    return _core.tool_exports_folder(db_path)
 
 
 def _size(paths: list[Path]) -> int:

@@ -53,9 +53,71 @@ pub fn app_name(source: &str) -> &str {
     }
 }
 
+/// `str.isprintable()` for one character: not a control, format, surrogate, private-use, unassigned or
+/// separator character, except the plain space.
+pub fn is_printable(c: char) -> bool {
+    use unicode_general_category::{GeneralCategory as G, get_general_category};
+    if c == ' ' {
+        return true;
+    }
+    !matches!(
+        get_general_category(c),
+        G::Control
+            | G::Format
+            | G::Surrogate
+            | G::PrivateUse
+            | G::Unassigned
+            | G::LineSeparator
+            | G::ParagraphSeparator
+            | G::SpaceSeparator
+    )
+}
+
+/// `repr(s)`: in single quotes unless the text has a single quote and no double quote; backslashes, the quote,
+/// tabs and line breaks escaped, and other unprintable characters as `\xNN`, `\uNNNN` or `\UNNNNNNNN`.
+pub fn py_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if is_printable(c) => out.push(c),
+            c if (c as u32) < 0x100 => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if (c as u32) < 0x10000 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push_str(&format!("\\U{:08x}", c as u32)),
+        }
+    }
+    out.push(quote);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repr_like_python() {
+        assert_eq!(py_repr("plain"), "'plain'");
+        assert_eq!(py_repr("it's"), "\"it's\"");
+        assert_eq!(py_repr("it's \"x\""), "'it\\'s \"x\"'");
+        assert_eq!(py_repr("a\\b\n\t\r"), "'a\\\\b\\n\\t\\r'");
+        assert_eq!(
+            py_repr("\u{7}\u{a0}\u{200b}é\u{1f600}\u{e000}"),
+            "'\\x07\\xa0\\u200bé\u{1f600}\\ue000'"
+        );
+    }
 
     #[test]
     fn python_like() {

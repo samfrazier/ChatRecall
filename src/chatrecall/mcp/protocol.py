@@ -25,6 +25,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import IO, Any
 
+from chatrecall._core import ToolError  # a problem the model can fix: returned as an ``isError`` result
+
 log = logging.getLogger("chatrecall.mcp")
 
 MODERN_VERSIONS = ("2026-07-28",)
@@ -46,10 +48,6 @@ METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 UNSUPPORTED_PROTOCOL_VERSION = -32022
-
-
-class ToolError(Exception):
-    """A problem the model can fix (bad arguments, nothing found): returned as an ``isError`` result."""
 
 
 class RpcError(Exception):

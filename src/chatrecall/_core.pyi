@@ -508,3 +508,34 @@ def settings_resolve(
     env: Any = None,
 ) -> Resolved: ...
 def lock_path(db_path: Any) -> Path: ...
+
+# ---------------------------------------------------------------------------------------------- tools (R7)
+TOOLS_ALL: tuple[str, ...]
+TOOLS_OPT_IN: tuple[str, ...]
+TOOLS_KNOWN: tuple[str, ...]
+TOOLS_DEFAULT_MAX_CHARS: int
+TOOLS_RECENT_MS: int
+TOOLS_LOOKUP_LABEL: str
+EXPORTS_FOLDER_NAME: str
+
+class ToolError(Exception): ...
+
+def tool_definitions(
+    enabled: Sequence[str], *, trust_saves: bool = False
+) -> list[tuple[str, str, str, dict[str, Any], dict[str, Any]]]: ...
+def tool_description(name: str, *, enabled: Sequence[str], trust_saves: bool = False) -> str: ...
+def tool_schema(name: str) -> dict[str, Any]: ...
+def tool_call(
+    conn_factory: Callable[[], Connection],
+    name: str,
+    args: dict[str, Any],
+    stats: Any,
+    *,
+    enabled: Sequence[str],
+    now_ms: int,
+    max_chars: int = 20000,
+    db_path: Any = None,
+    client: str | None = None,
+    trust_saves: bool = False,
+) -> str: ...
+def tool_exports_folder(db_path: Any) -> Path: ...
