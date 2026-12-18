@@ -95,8 +95,13 @@ def test_export_matches_the_reference(archives):
     for ms in (None, 0, 1, START + 123, -1500, 4_102_444_799_999):  # up to the end of 2099
         assert export.iso(ms) == py_export.iso(ms)
     # Known difference: Python divided by 1000 as a float, which loses precision past about 2100; the core is exact.
-    assert py_export.iso(253_402_300_799_999) == "9999-12-31T23:59:59.998Z"
+    # (On Windows, Python can't make such a date at all: its C library stops around the year 3000.)
     assert export.iso(253_402_300_799_999) == "9999-12-31T23:59:59.999Z"
+    try:
+        far = py_export.iso(253_402_300_799_999)
+    except OSError:
+        far = None
+    assert far in (None, "9999-12-31T23:59:59.998Z")
     with pytest.raises(ValueError, match="unknown export format 'pdf'"):
         export.render([], "pdf", exported_at=0)
     with pytest.raises(KeyError):
