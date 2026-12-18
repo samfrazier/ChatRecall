@@ -1,5 +1,7 @@
 """Keyword search over archived messages (SQLite FTS5, ranked with BM25).
 
+The work is done by the Rust core (``crates/core/src/search.rs``).
+
 User text is never passed to FTS5 raw: it's split into words and "quoted phrases", each quoted,
 so punctuation or FTS operators in a query can't cause syntax errors. By default all words must
 match; ``any_words=True`` matches messages containing any of them (BM25 still ranks messages that
@@ -8,15 +10,8 @@ contain more of the words, and rarer words, higher).
 
 from __future__ import annotations
 
-import re
-
 from chatrecall import _core
 from chatrecall.core.database import Connection
-from chatrecall.core.models import INCOGNITO_SQL
-
-_PHRASE_OR_WORD = re.compile(r'"([^"]+)"|(\w+)', re.UNICODE)
-_WORD = re.compile(r"\w+", re.UNICODE)
-
 
 # One search result (defined in the Rust core).
 SearchHit = _core.SearchHit
@@ -24,15 +19,7 @@ SearchHit = _core.SearchHit
 
 def build_match_query(text: str, *, any_words: bool = False) -> str | None:
     """Turn free text into a safe FTS5 query, or None if it has no searchable words."""
-    terms = []
-    for phrase, word in _PHRASE_OR_WORD.findall(text):
-        if phrase:
-            words = _WORD.findall(phrase)
-            if words:
-                terms.append('"' + " ".join(words) + '"')
-        else:
-            terms.append(f'"{word}"')
-    return (" OR " if any_words else " ").join(terms) if terms else None
+    return _core.build_match_query(text, any_words=any_words)
 
 
 def search(
@@ -60,56 +47,17 @@ def search(
     yet). A recent chat that already has its reply stays findable. ``exclude_incognito`` leaves out
     chats in local incognito mode (the recall tools do; the user's own CLI search doesn't).
     """
-    query = build_match_query(text, any_words=any_words)
-    if query is None or limit <= 0:
-        return []
-    columns = "{content thinking}" if include_thinking else "{content}"
-    sql = [
-        "SELECT m.id, m.conversation_id, c.source, c.source_id, c.title, m.key, m.revision, m.position,",
-        "       m.role, m.superseded_at, m.created_at, COALESCE(c.updated_at, c.created_at) AS chat_time,",
-        "       snippet(messages_fts, -1, ?, ?, '…', ?) AS snip, bm25(messages_fts) AS rank",
-        "FROM messages_fts",
-        "JOIN messages m ON m.id = messages_fts.rowid",
-        "JOIN conversations c ON c.id = m.conversation_id",
-        "WHERE messages_fts MATCH ?",
-    ]
-    params: list = [marks[0], marks[1], max(1, min(snippet_words, 64)), f"{columns} : ({query})"]
-    if not include_superseded:
-        sql.append("AND m.superseded_at IS NULL")
-    if exclude_incognito:
-        sql.append("AND NOT " + INCOGNITO_SQL.format(t="c.title"))
-    if source is not None:
-        sql.append("AND c.source = ?")
-        params.append(source)
-    if created_before is not None:
-        sql.append(
-            "AND NOT (CASE WHEN m.created_at IS NOT NULL THEN m.created_at >= ?"
-            " ELSE m.role = 'user' AND m.first_seen_at >= ? AND m.position = (SELECT MAX(p.position)"
-            " FROM messages p WHERE p.conversation_id = m.conversation_id AND p.superseded_at IS NULL) END)"
-        )
-        params += [created_before, created_before]
-    if conversation_id is not None:
-        sql.append("AND m.conversation_id = ?")
-        params.append(conversation_id)
-    sql.append("ORDER BY rank, m.id LIMIT ?")
-    params.append(limit)
-
-    return [
-        SearchHit(
-            message_id=r["id"],
-            conversation_id=r["conversation_id"],
-            source=r["source"],
-            source_id=r["source_id"],
-            conversation_title=r["title"],
-            key=r["key"],
-            revision=r["revision"],
-            position=r["position"],
-            role=r["role"],
-            snippet=r["snip"],
-            score=-r["rank"],
-            is_current=r["superseded_at"] is None,
-            created_at=r["created_at"],
-            chat_time=r["chat_time"],
-        )
-        for r in conn.execute("\n".join(sql), params)
-    ]
+    return _core.search(
+        conn,
+        text,
+        source=source,
+        conversation_id=conversation_id,
+        include_superseded=include_superseded,
+        include_thinking=include_thinking,
+        any_words=any_words,
+        snippet_words=snippet_words,
+        marks=marks,
+        created_before=created_before,
+        exclude_incognito=exclude_incognito,
+        limit=limit,
+    )

@@ -359,6 +359,12 @@ copies of the same logic never live longer than one step. Bindings for Swift and
   as numbers (metadata keys come from JSON, so always text); `find_conversations` treats only ASCII digits as an ID;
   a wrong type for a field (e.g. a float position) is refused when the object is built instead of being stored as is
 - **R3 — Search:** building the full-text query and the search itself
+  **R3 results (2026-12-17): done.** `crates/core/src/search.rs` builds the safe full-text query (words are
+  `[\p{L}\p{N}_]`, as found in R0) and runs the search with the same SQL; `core/search.py` is a thin wrapper with the
+  same arguments. New permanent tests keep the old Python search as the reference: 40 tricky queries × 12 option sets on
+  an archive of tricky text (accents, CJK, Arabic, emoji, ligatures, FTS operators typed as words), and query building on
+  random text, all identical. On a copy of the real archive, 518 searches with 7,898 results matched exactly. The one
+  expected difference stays as in R0: characters added in Unicode versions newer than Python's count as word characters
 - **R4 — Memory logic:** recall ranking, lookup and incognito rules, context packages, saved packages
 - **R5 — Files:** readable copies and export
 - **R6 — Settings and the saver lock**

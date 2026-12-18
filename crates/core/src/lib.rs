@@ -8,5 +8,6 @@ pub mod archive;
 pub mod database;
 pub mod json;
 pub mod models;
+pub mod search;
 
 pub use rusqlite;

@@ -6,6 +6,7 @@
 
 mod archive;
 mod models;
+mod search;
 
 use std::sync::{Arc, Mutex};
 
@@ -641,5 +642,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(models::content_hash, m)?)?;
     // The archive (R2)
     archive::register(m)?;
+    // Search (R3)
+    search::register(m)?;
     Ok(())
 }
