@@ -65,7 +65,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "chatrecall-core"
-version = "0.0.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "chrono",
  "libc",
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "chatrecall-py"
-version = "0.0.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "chatrecall-core",
  "pyo3",
