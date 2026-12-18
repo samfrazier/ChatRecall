@@ -171,6 +171,7 @@ def test_removing_needs_a_moved_folder(home_archive, capsys):
 
 
 def test_a_damaged_settings_file_stops_the_move_first(home_archive, tmp_path, capsys):
+    st.settings_path().parent.mkdir(parents=True, exist_ok=True)  # its own folder on Linux
     st.settings_path().write_text("{oops", encoding="utf-8")
     assert cli.main(["move", str(tmp_path / "new")]) == 1
     assert "isn't valid JSON" in capsys.readouterr().err
