@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Export and readable copies for Python: `chatrecall.export` and `chatrecall.copies` are thin wrappers.
 
 use std::path::PathBuf;

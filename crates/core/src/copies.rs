@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Readable copies: a Markdown file for every saved chat, so the history is also plain files.
 //!
 //! Off until the user runs `chatrecall copies on`; the switch is stored in the archive, so everything that saves
