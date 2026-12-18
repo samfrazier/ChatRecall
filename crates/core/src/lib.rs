@@ -11,10 +11,13 @@ pub mod copies;
 pub mod database;
 pub mod export;
 pub mod json;
+pub mod lock;
 pub mod models;
 pub mod packages;
+pub mod paths;
 pub mod recall;
 pub mod search;
+pub mod settings;
 pub mod text;
 
 pub use rusqlite;
