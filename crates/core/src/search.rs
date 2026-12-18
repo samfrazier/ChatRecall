@@ -79,6 +79,7 @@ impl Default for Options {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SearchHit {
     pub message_id: i64,
     pub conversation_id: i64,

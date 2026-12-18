@@ -10,10 +10,17 @@ publish.workspace = true
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 regex = "1.13.2"
 rusqlite.workspace = true
+serde = { version = "1.0.230", features = ["derive"], optional = true }
 sha2 = "0.11.3"
 unicode-general-category = "1.1"
 
+[features]
+# Serialize the types the app shows (and deserialize the ones it writes), for Frazy's screens. Off by default:
+# the Python package and the iPhone build don't need it.
+serde = ["dep:serde"]
+
 [dev-dependencies]
+serde_json = "1.0.157"
 tempfile = "3"
 
 [target."cfg(unix)".dependencies]

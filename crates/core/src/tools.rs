@@ -24,8 +24,8 @@ use crate::context::{self, DEFAULT_BUDGET, MAX_BUDGET, MIN_BUDGET};
 use crate::copies;
 use crate::export;
 use crate::json::Json;
-use crate::models::{StoredConversation, is_incognito};
-use crate::packages::{self, MODEL_MAX_TOKENS, tokens};
+use crate::models::{ConversationSummary, StoredConversation, is_incognito};
+use crate::packages::{self, MODEL_MAX_TOKENS, SavedPackage, tokens};
 use crate::paths::normalize;
 use crate::recall::{self, current_chat_ids, letter_words, lookup_chat_ids, lower};
 use crate::search::{self, SearchHit};
@@ -94,10 +94,13 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn new(enabled: &[&str]) -> Self {
+    /// The tools in `enabled` are on; `now_ms` is the time of the call in Unix milliseconds. It decides which chat
+    /// counts as the question being asked right now (left out of recall), so it must be the real time of the call:
+    /// make a new context per call, or set `now_ms` before each one.
+    pub fn new(enabled: &[&str], now_ms: i64) -> Self {
         Context {
             enabled: enabled.iter().map(|s| s.to_string()).collect(),
-            now_ms: 0,
+            now_ms,
             max_chars: DEFAULT_MAX_CHARS,
             db_path: None,
             client: None,
@@ -856,11 +859,71 @@ pub fn run(
     ctx: &Context,
     stats: &mut CallStats,
 ) -> Result<String> {
+    run_detailed(conn, call, ctx, stats).map(|d| d.text)
+}
+
+/// What a call found, besides its text for the model: for an app to show what the model looked up (e.g. "it
+/// remembered this" under a reply). Only what the model was shown: the hits or chats that fit in its text.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(tag = "kind", content = "found", rename_all = "snake_case")
+)]
+pub enum Found {
+    /// Nothing matched.
+    #[default]
+    Nothing,
+    /// `recall_search`: the matching messages shown, best first.
+    Messages(Vec<SearchHit>),
+    /// `recall_list`: the chats listed, in the order shown.
+    Chats(Vec<ConversationSummary>),
+    /// `recall_conversation`: the chat opened (by its ID).
+    Chat(i64),
+    /// `recall_context`: the chats and saved packages (by name) in the memory package.
+    Package { chats: Vec<i64>, saved: Vec<String> },
+    /// `recall_save`: the package as saved.
+    Saved(SavedPackage),
+    /// `recall_export`: the chat exported and the file written.
+    Exported { chat: i64, path: PathBuf },
+}
+
+/// A call's result: the same text [`run`] gives the model, and what it found.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct Detailed {
+    pub text: String,
+    pub found: Found,
+}
+
+/// [`run`], also returning what the call found. The text is exactly what [`run`] returns.
+pub fn run_detailed(
+    conn: &Connection,
+    call: Prepared,
+    ctx: &Context,
+    stats: &mut CallStats,
+) -> Result<Detailed> {
+    let mut found = Found::Nothing;
+    let text = run_into(conn, call, ctx, stats, &mut found)?;
+    Ok(Detailed { text, found })
+}
+
+fn run_into(
+    conn: &Connection,
+    call: Prepared,
+    ctx: &Context,
+    stats: &mut CallStats,
+    found: &mut Found,
+) -> Result<String> {
     match call {
-        Prepared::Search { query, limit, app } => search_run(conn, ctx, stats, &query, limit, app),
-        Prepared::List { limit, app, title } => list_run(conn, ctx, stats, limit, app, title),
+        Prepared::Search { query, limit, app } => {
+            search_run(conn, ctx, stats, &query, limit, app, found)
+        }
+        Prepared::List { limit, app, title } => {
+            list_run(conn, ctx, stats, limit, app, title, found)
+        }
         Prepared::Conversation { id, shown, args } => {
-            conversation_run(conn, ctx, stats, id, &shown, &args)
+            conversation_run(conn, ctx, stats, id, &shown, &args, found)
         }
         Prepared::Context { topic, budget } => {
             // Skip the question being asked right now, as search does.
@@ -876,6 +939,10 @@ pub fn run(
             if pkg.empty() {
                 return Ok(pkg.text);
             }
+            *found = Found::Package {
+                chats: pkg.chats.clone(),
+                saved: pkg.saved.clone(),
+            };
             if ctx.has("recall_conversation") {
                 return Ok(pkg.text
                     + "\nTo read one of these chats in full, call recall_conversation with its chat ID.\n"
@@ -887,8 +954,8 @@ pub fn run(
             name,
             text: body,
             sources,
-        } => save_run(conn, ctx, stats, name, &body, sources),
-        Prepared::Export { id, shown, ext } => export_run(conn, ctx, stats, id, &shown, ext),
+        } => save_run(conn, ctx, stats, name, &body, sources, found),
+        Prepared::Export { id, shown, ext } => export_run(conn, ctx, stats, id, &shown, ext, found),
     }
 }
 
@@ -930,6 +997,7 @@ fn search_run(
     query: &str,
     limit: i64,
     app: Option<&str>,
+    found: &mut Found,
 ) -> Result<String> {
     // Skip the question the user is asking right now (it's saved before the model searches).
     let r = recall::rank(
@@ -963,6 +1031,7 @@ fn search_run(
         .collect();
     let (text, shown) = cap(&blocks, ctx.max_chars - 400); // leave room for the header and footer
     stats.results = shown as i64;
+    *found = Found::Messages(r.hits[..shown].to_vec());
     let total = r.hits.len();
     let more = if shown < total {
         format!(" Showing the first {shown}; use narrower keywords for fewer.")
@@ -1008,6 +1077,7 @@ fn list_run(
     limit: i64,
     app: Option<&str>,
     wanted: Option<String>,
+    found: &mut Found,
 ) -> Result<String> {
     // The chat being asked in isn't a past chat.
     let current = current_chat_ids(conn, ctx.now_ms - RECENT_MS)?;
@@ -1087,6 +1157,7 @@ fn list_run(
     let (text, shown) = cap(&lines, ctx.max_chars - 300);
     let text = text.replace("\n\n", "\n");
     stats.results = shown as i64;
+    *found = Found::Chats(summaries[..shown].to_vec());
     let total = summaries.len();
     let count = format!("{total} saved chat{}{scope}{named}", plural(total));
     let more = if shown < total {
@@ -1143,6 +1214,7 @@ fn conversation_run(
     id: Option<i64>,
     shown_id: &str,
     args: &Json,
+    found: &mut Found,
 ) -> Result<String> {
     let conv = find_chat(conn, ctx, id, shown_id)?;
     if is_incognito(conv.title.as_deref()) {
@@ -1151,6 +1223,7 @@ fn conversation_run(
              content isn't available. Don't guess what it says."
         ));
     }
+    *found = Found::Chat(conv.id);
     let messages = archive::messages(conn, conv.id, false)?;
     let total = messages.len() as i64;
     let start = int_arg(args, "start", 1, 1, total.max(1))?;
@@ -1262,6 +1335,7 @@ fn save_run(
     name: Option<String>,
     body: &str,
     sources: Vec<Json>,
+    found: &mut Found,
 ) -> Result<String> {
     let Some(name) = name else {
         return tool_err(packages::Error::NoName.to_string());
@@ -1291,6 +1365,7 @@ fn save_run(
         Err(e) => return tool_err(e.to_string()),
     };
     stats.results = 1;
+    *found = Found::Saved(saved.clone());
     let verb = if updated { "Updated" } else { "Saved" };
     let size = tokens(&saved.body);
     if saved.trusted() {
@@ -1349,6 +1424,7 @@ fn export_run(
     id: Option<i64>,
     shown_id: &str,
     ext: &str,
+    found: &mut Found,
 ) -> Result<String> {
     let Some(db_path) = &ctx.db_path else {
         return tool_err("ChatRecall can't tell where its data folder is from here.");
@@ -1385,6 +1461,10 @@ fn export_run(
     file.write_all(text.as_bytes())?;
     drop(file);
     stats.results = 1;
+    *found = Found::Exported {
+        chat: conv.id,
+        path: path.clone(),
+    };
     let kind = if ext == ".json" { "JSON" } else { "Markdown" };
     let count = match rec.get("messages") {
         Some(Json::Array(m)) => m.len(),
@@ -1448,7 +1528,8 @@ mod tests {
 
     #[test]
     fn definitions_follow_the_enabled_tools() {
-        let ctx = Context::new(&["recall_search", "recall_save"]);
+        let ctx = Context::new(&["recall_search", "recall_save"], 1_700_000_000_000);
+        assert_eq!(ctx.now_ms, 1_700_000_000_000);
         let defs = definitions(&ctx);
         assert_eq!(
             defs.iter().map(|d| d.name).collect::<Vec<_>>(),

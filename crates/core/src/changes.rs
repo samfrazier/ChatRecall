@@ -11,6 +11,7 @@ use crate::archive::Result;
 
 /// One row of the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Change {
     /// Its place in this archive's log: 1, 2, ...
     pub id: i64,
