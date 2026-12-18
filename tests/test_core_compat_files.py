@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """R5: export and readable copies in the Rust core must match the Python code they replaced.
 
 The Python code is frozen in tests/reference/ as the specification. Exports are compared format by format on
