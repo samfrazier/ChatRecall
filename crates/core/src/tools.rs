@@ -94,10 +94,13 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn new(enabled: &[&str]) -> Self {
+    /// The tools in `enabled` are on; `now_ms` is the time of the call in Unix milliseconds. It decides which chat
+    /// counts as the question being asked right now (left out of recall), so it must be the real time of the call:
+    /// make a new context per call, or set `now_ms` before each one.
+    pub fn new(enabled: &[&str], now_ms: i64) -> Self {
         Context {
             enabled: enabled.iter().map(|s| s.to_string()).collect(),
-            now_ms: 0,
+            now_ms,
             max_chars: DEFAULT_MAX_CHARS,
             db_path: None,
             client: None,
@@ -1448,7 +1451,8 @@ mod tests {
 
     #[test]
     fn definitions_follow_the_enabled_tools() {
-        let ctx = Context::new(&["recall_search", "recall_save"]);
+        let ctx = Context::new(&["recall_search", "recall_save"], 1_700_000_000_000);
+        assert_eq!(ctx.now_ms, 1_700_000_000_000);
         let defs = definitions(&ctx);
         assert_eq!(
             defs.iter().map(|d| d.name).collect::<Vec<_>>(),
