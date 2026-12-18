@@ -10,6 +10,7 @@ mod files;
 mod memory;
 mod models;
 mod search;
+mod settings;
 
 use std::sync::{Arc, Mutex};
 
@@ -674,6 +675,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     memory::register(m)?;
     // Files (R5)
     files::register(m)?;
+    // Settings, the saver lock and the data folder (R6)
+    settings::register(m)?;
     m.add_function(wrap_pyfunction!(app_name, m)?)?;
     Ok(())
 }

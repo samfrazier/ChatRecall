@@ -2,40 +2,17 @@
 """Where ChatRecall keeps its own data (never inside a git repo or an app's folder).
 
 Override with the CHATRECALL_HOME environment variable.
+
+The rules live in the Rust core (``chatrecall._core``).
 """
 
 from __future__ import annotations
 
-import os
-import sys
-from collections.abc import Mapping
 from pathlib import Path
 
-APP_DIR_NAME = "ChatRecall"
-DATABASE_FILENAME = "chatrecall.db"
+from chatrecall._core import APP_DIR_NAME, DATABASE_FILENAME, default_home
 
-
-def default_home(
-    *,
-    platform: str | None = None,
-    env: Mapping[str, str] | None = None,
-    home: Path | None = None,
-) -> Path:
-    """Return the per-OS data folder. Arguments exist so tests can simulate other OSes."""
-    platform = platform or sys.platform
-    env = os.environ if env is None else env
-    home = home or Path.home()
-
-    if env.get("CHATRECALL_HOME"):
-        return Path(env["CHATRECALL_HOME"]).expanduser()
-    if platform == "darwin":
-        return home / "Library" / "Application Support" / APP_DIR_NAME
-    if platform.startswith("win"):
-        base = env.get("LOCALAPPDATA") or env.get("APPDATA")
-        return (Path(base) if base else home / "AppData" / "Local") / APP_DIR_NAME
-    # Linux and other Unix-likes: follow the XDG base directory spec.
-    base = env.get("XDG_DATA_HOME")
-    return (Path(base) if base else home / ".local" / "share") / APP_DIR_NAME.lower()
+__all__ = ["APP_DIR_NAME", "DATABASE_FILENAME", "default_database_path", "default_home"]
 
 
 def default_database_path(**kwargs) -> Path:

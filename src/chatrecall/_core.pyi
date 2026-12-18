@@ -6,6 +6,7 @@ here doesn't match what the module offers.
 """
 
 from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path
 from typing import Any
 
 # ---------------------------------------------------------------------------------------------- database (R1)
@@ -426,3 +427,84 @@ def copies_turn_on(conn: Connection, folder: Any) -> Refresh: ...
 def copies_turn_off(conn: Connection, folder: Any, *, remove: bool = False) -> int: ...
 def copies_count_ours(conn: Connection, folder: Any) -> int: ...
 def copies_count_files(folder: Any) -> int: ...
+
+# ---------------------------------------------------------------------------------------------- settings, lock, paths (R6)
+APP_DIR_NAME: str
+DATABASE_FILENAME: str
+SETTINGS_FILENAME: str
+SETTINGS_VERSION: int
+DEFAULT_INTERVAL: float
+MIN_INTERVAL: float
+FOLDER_KEYS: tuple[str, ...]
+KNOWN_KEYS: tuple[str, ...]
+LOCK_FILENAME: str
+
+class SettingsError(Exception): ...
+
+class Settings:
+    path: Path
+    data_folder: Path | None
+    jan_folder: Path | None
+    lmstudio_folder: Path | None
+    interval: float | None
+    mirror_deletions: bool | None
+    version: int
+    extra: dict[str, Any]
+    exists: bool
+    def __init__(
+        self,
+        path: Any,
+        data_folder: Any = None,
+        jan_folder: Any = None,
+        lmstudio_folder: Any = None,
+        interval: float | None = None,
+        mirror_deletions: bool | None = None,
+        version: int = 1,
+        extra: dict[str, Any] | None = None,
+        exists: bool = False,
+    ) -> None: ...
+    @property
+    def unknown_keys(self) -> list[str]: ...
+    @property
+    def newer(self) -> bool: ...
+    def get(self, key: str) -> Any: ...
+    def as_json(self) -> dict[str, Any]: ...
+
+class Resolved:
+    db_path: Path
+    db_from: str
+    jan_folder: Path | None
+    lmstudio_folder: Path | None
+    interval: float
+    interval_from: str
+    mirror_deletions: bool
+    mirror_from: str
+    settings: Settings
+    @property
+    def overrides(self) -> dict[str, Path | None]: ...
+
+class SaverLock:
+    def __init__(self, path: Any) -> None: ...
+    @property
+    def path(self) -> Path: ...
+    @property
+    def held(self) -> bool: ...
+    def try_acquire(self) -> bool: ...
+    def release(self) -> None: ...
+
+def default_home(*, platform: str | None = None, env: Any = None, home: Any = None) -> Path: ...
+def settings_path(*, platform: str | None = None, env: Any = None, home: Any = None) -> Path: ...
+def settings_load(path: Any = None) -> Settings: ...
+def settings_save(settings: Settings) -> None: ...
+def parse_interval(value: Any) -> float: ...
+def settings_resolve(
+    settings: Settings,
+    *,
+    db: Any = None,
+    jan_dir: Any = None,
+    lmstudio_dir: Any = None,
+    interval: float | None = None,
+    mirror_deletions: bool = False,
+    env: Any = None,
+) -> Resolved: ...
+def lock_path(db_path: Any) -> Path: ...

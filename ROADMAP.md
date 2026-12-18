@@ -394,6 +394,20 @@ copies of the same logic never live longer than one step. Bindings for Swift and
   81 readable copies byte-identical. Known difference: timestamps after about the year 2100 are exact in the core,
   where Python's float division could be a millisecond off
 - **R6 — Settings and the saver lock**
+  **R6 results (2026-12-17): done.** `crates/core` now has `settings` (where the file lives on each OS, reading
+  with the same checks and messages, writing through a temporary file with unknown keys kept and newer files left
+  alone, and the order values are decided in), `lock` (the saver lock) and `paths` (the default data folder, `~`
+  expansion, and paths written the way Python wrote them). `settings.py`, `lock.py` and `paths.py` are thin wrappers;
+  the `chatrecall config` commands stay in Python. The lock now uses the OS's whole-file lock; on Windows that covers
+  the one byte the Python code locked, so an older ChatRecall and this one still keep each other out (tested both
+  ways). Compatibility tests against the frozen Python: 1,500 random settings files read alike (same values, or the
+  same message), 600 rewritten byte for byte, odd files (empty, a byte-order mark, not UTF-8, NaN, repeated keys, a
+  folder in the file's place), 800 random resolutions, the interval parser, and the lock held by one version and
+  tried by the other. 412 Python and 21 Rust tests pass. On this Mac the real settings resolve identically. Known
+  differences, none of which ChatRecall writes: `~name/...` (another user's home) isn't expanded, so it's refused as
+  not a full path; text that isn't valid Unicode (a lone surrogate) is refused as not valid JSON; a `version` too big
+  for 64 bits is refused; an interval written with non-ASCII digits is refused; a huge interval number stops with the
+  usual message where Python crashed
 - **R7 — Tool definitions:** the tools' names, descriptions and results, as data the app and the MCP server both use
 - **R8 — Check:** the whole test suite on the Rust core on all 3 OSes; the Python CLI and MCP server run on it against a
   copy of the real archive; idle CPU and memory no worse than the Python service
