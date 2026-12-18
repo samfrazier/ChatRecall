@@ -38,6 +38,7 @@ const CHAT_SHARE: i64 = 250;
 const CUT_NOTE: &str = " …(cut to fit the budget)";
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Package {
     pub topic: String,
     pub budget: i64,

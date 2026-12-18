@@ -571,6 +571,7 @@ pub fn history(conn: &Connection, conversation_id: i64, key: &str) -> Result<Vec
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Stats {
     pub conversations: i64,
     pub messages: i64,

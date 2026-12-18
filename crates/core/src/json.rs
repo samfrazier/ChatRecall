@@ -291,6 +291,114 @@ pub fn python_float_repr(f: f64) -> String {
     out
 }
 
+// ---------------------------------------------------------------------------------------------- serde
+/// With the `serde` feature, [`Json`] is written as the JSON value it holds (objects keep their key order). A
+/// `BigInt` is written as its digits in a string, so no digit is lost; it is read back as a string. `NaN` and
+/// infinities follow the serializer (serde_json writes `null`). This is for showing values in an app; the archive
+/// itself still stores exactly what [`dump`] writes.
+#[cfg(feature = "serde")]
+mod serde_impl {
+    use super::Json;
+    use serde::de::{self, MapAccess, SeqAccess, Visitor};
+    use serde::ser::{SerializeMap, SerializeSeq};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::fmt;
+
+    impl Serialize for Json {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            match self {
+                Json::Null => s.serialize_unit(),
+                Json::Bool(b) => s.serialize_bool(*b),
+                Json::Int(n) => s.serialize_i64(*n),
+                Json::BigInt(digits) => s.serialize_str(digits),
+                Json::Float(f) => s.serialize_f64(*f),
+                Json::Str(text) => s.serialize_str(text),
+                Json::Array(items) => {
+                    let mut seq = s.serialize_seq(Some(items.len()))?;
+                    for item in items {
+                        seq.serialize_element(item)?;
+                    }
+                    seq.end()
+                }
+                Json::Object(items) => {
+                    let mut map = s.serialize_map(Some(items.len()))?;
+                    for (k, v) in items {
+                        map.serialize_entry(k, v)?;
+                    }
+                    map.end()
+                }
+            }
+        }
+    }
+
+    struct JsonVisitor;
+
+    impl<'de> Visitor<'de> for JsonVisitor {
+        type Value = Json;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a JSON value")
+        }
+        fn visit_unit<E>(self) -> Result<Json, E> {
+            Ok(Json::Null)
+        }
+        fn visit_none<E>(self) -> Result<Json, E> {
+            Ok(Json::Null)
+        }
+        fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Json, D::Error> {
+            Json::deserialize(d)
+        }
+        fn visit_bool<E>(self, b: bool) -> Result<Json, E> {
+            Ok(Json::Bool(b))
+        }
+        fn visit_i64<E>(self, n: i64) -> Result<Json, E> {
+            Ok(Json::Int(n))
+        }
+        fn visit_u64<E>(self, n: u64) -> Result<Json, E> {
+            Ok(i64::try_from(n).map_or_else(|_| Json::BigInt(n.to_string()), Json::Int))
+        }
+        fn visit_i128<E>(self, n: i128) -> Result<Json, E> {
+            Ok(i64::try_from(n).map_or_else(|_| Json::BigInt(n.to_string()), Json::Int))
+        }
+        fn visit_u128<E>(self, n: u128) -> Result<Json, E> {
+            Ok(i64::try_from(n).map_or_else(|_| Json::BigInt(n.to_string()), Json::Int))
+        }
+        fn visit_f64<E>(self, f: f64) -> Result<Json, E> {
+            Ok(Json::Float(f))
+        }
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<Json, E> {
+            Ok(Json::Str(s.to_owned()))
+        }
+        fn visit_string<E>(self, s: String) -> Result<Json, E> {
+            Ok(Json::Str(s))
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Json, A::Error> {
+            let mut items = Vec::new();
+            while let Some(item) = seq.next_element()? {
+                items.push(item);
+            }
+            Ok(Json::Array(items))
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Json, A::Error> {
+            // As json.loads and [`parse`](super::parse) do: a repeated key keeps its first place, last value wins.
+            let mut items: Vec<(String, Json)> = Vec::new();
+            while let Some((k, v)) = map.next_entry::<String, Json>()? {
+                match items.iter_mut().find(|(key, _)| *key == k) {
+                    Some(slot) => slot.1 = v,
+                    None => items.push((k, v)),
+                }
+            }
+            Ok(Json::Object(items))
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Json {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Json, D::Error> {
+            d.deserialize_any(JsonVisitor)
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------- parse
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParseError(pub String);

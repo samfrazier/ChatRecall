@@ -43,6 +43,7 @@ pub fn is_incognito(title: Option<&str>) -> bool {
 
 /// One chat as an importer sees it in the source app.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ConversationIn {
     pub source: String,
     pub source_id: String,
@@ -57,6 +58,7 @@ pub struct ConversationIn {
 /// One message as an importer sees it. `key` identifies the message *slot* within its chat across syncs;
 /// if the text in a slot changes, the archive saves a new revision.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MessageIn {
     pub key: String,
     pub position: i64,
@@ -90,6 +92,7 @@ pub fn check_role(role: &str) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct StoredConversation {
     pub id: i64,
     pub source: String,
@@ -106,6 +109,7 @@ pub struct StoredConversation {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct StoredMessage {
     pub id: i64,
     pub conversation_id: i64,
@@ -130,6 +134,7 @@ impl StoredMessage {
 
 /// What one sync of one chat did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SyncResult {
     pub conversation_id: i64,
     pub created: bool,
@@ -159,12 +164,14 @@ impl SyncResult {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ConversationSummary {
     pub conversation: StoredConversation,
     pub message_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SyncRun {
     pub source: String,
     pub started_at: i64,
@@ -173,6 +180,7 @@ pub struct SyncRun {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ForgottenChat {
     pub source: String,
     pub source_id: String,

@@ -29,6 +29,8 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
+      # The optional serde feature (for Frazy) is off in the builds above.
+      - run: cargo clippy -p chatrecall-core --all-targets --features serde -- -D warnings
 
   test:
     strategy:
@@ -52,6 +54,7 @@ jobs:
       - run: python -m pip install -e . "pytest>=8" "mcp==2.3.0"
       - run: python -c "from chatrecall import _core; print('SQLite (bundled in the core)', _core.sqlite_version())"
       - run: cargo test --workspace
+      - run: cargo test -p chatrecall-core --features serde
       - run: python -m pytest -q
 
   # The app will run the core on the iPhone: it must keep building there (R8 ran its tests on the simulator).

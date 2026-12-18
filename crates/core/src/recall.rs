@@ -219,10 +219,12 @@ pub fn one_per_chat_first(hits: Vec<SearchHit>) -> Vec<SearchHit> {
 }
 
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Ranked {
     /// Best first, at most `limit`.
     pub hits: Vec<SearchHit>,
     /// "all", "any" or "all+any".
+    #[cfg_attr(feature = "serde", serde(rename = "match"))]
     pub match_: Option<String>,
     /// How the results were found, for the model.
     pub note: String,
