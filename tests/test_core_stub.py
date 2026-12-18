@@ -15,7 +15,7 @@ from pathlib import Path
 from chatrecall import _core
 
 STUB = Path(__file__).resolve().parent.parent / "src" / "chatrecall" / "_core.pyi"
-EXCEPTIONS = {"DatabaseError", "ForgottenChat", "PackageError", "SettingsError"}
+EXCEPTIONS = {"DatabaseError", "ForgottenChat", "PackageError", "SettingsError", "ToolError"}
 
 
 def _stub():

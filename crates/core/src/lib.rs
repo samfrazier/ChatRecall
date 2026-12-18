@@ -19,5 +19,6 @@ pub mod recall;
 pub mod search;
 pub mod settings;
 pub mod text;
+pub mod tools;
 
 pub use rusqlite;

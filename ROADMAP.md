@@ -409,6 +409,20 @@ copies of the same logic never live longer than one step. Bindings for Swift and
   for 64 bits is refused; an interval written with non-ASCII digits is refused; a huge interval number stops with the
   usual message where Python crashed
 - **R7 — Tool definitions:** the tools' names, descriptions and results, as data the app and the MCP server both use
+  **R7 results (2026-12-18): done.** `crates/core` now has `tools`: each tool's name, title, description (which
+  points to the other tools that are on), input schema and hints, and the full call: checking the arguments the way
+  small models send them, then the result text for `recall_search`, `recall_list`, `recall_conversation`,
+  `recall_context`, `recall_save` and `recall_export`. A call checks its arguments before opening the archive, as
+  before. `recall_info` describes this computer's folders and the chat apps found on it, so the MCP server still
+  answers it in Python, and the app will answer it its own way. `mcp/tools.py` is a thin wrapper; the MCP protocol
+  stays in Python. Python's quoting of text in results (`repr`) is in the core too. Compatibility tests against the
+  frozen Python: about 1,700 calls on randomized archives with five different sets of tools turned on, odd arguments of
+  every kind, long chats that need cutting, every description and schema, saving (twin archives, both with and without
+  `--trust-saves`) and exporting (byte-identical files). 423 Python and 25 Rust tests pass. Real archive copy: 608 tool
+  calls give identical answers, 162 exports are byte-identical, and a saved package is stored identically. Known
+  differences: a chat ID too big for the archive is "no saved chat" where Python crashed; a number written with
+  non-ASCII digits isn't read as a number; an export's timestamp and its time check share one clock reading;
+  characters newer than Python's Unicode version may be quoted unescaped
 - **R8 — Check:** the whole test suite on the Rust core on all 3 OSes; the Python CLI and MCP server run on it against a
   copy of the real archive; idle CPU and memory no worse than the Python service
 
