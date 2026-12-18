@@ -68,11 +68,13 @@ name = "chatrecall-core"
 version = "0.0.1"
 dependencies = [
  "chrono",
+ "libc",
  "regex",
  "rusqlite",
  "sha2",
  "tempfile",
  "unicode-general-category",
+ "windows-sys",
 ]
 
 [[package]]

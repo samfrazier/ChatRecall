@@ -6,6 +6,7 @@
 //! raised as the `sqlite3` module's own exception classes, so `except sqlite3.IntegrityError` still works.
 
 mod archive;
+mod datafolder;
 mod files;
 mod memory;
 mod models;
@@ -403,6 +404,8 @@ fn run(conn: &rusqlite::Connection, sql: &str, params: Params) -> rusqlite::Resu
 #[pyclass(module = "chatrecall._core")]
 pub struct Connection {
     inner: Mutex<Option<rusqlite::Connection>>,
+    /// The data folder's in-use lock, held until the connection closes (archives opened with `open_database`).
+    in_use: Mutex<Option<chatrecall_core::datafolder::InUse>>,
     #[pyo3(get)]
     path: String,
 }
@@ -411,6 +414,19 @@ impl Connection {
     fn wrap(conn: rusqlite::Connection, path: String) -> Self {
         Connection {
             inner: Mutex::new(Some(conn)),
+            in_use: Mutex::new(None),
+            path,
+        }
+    }
+
+    fn wrap_in_use(
+        conn: rusqlite::Connection,
+        in_use: Option<chatrecall_core::datafolder::InUse>,
+        path: String,
+    ) -> Self {
+        Connection {
+            inner: Mutex::new(Some(conn)),
+            in_use: Mutex::new(in_use),
             path,
         }
     }
@@ -545,10 +561,13 @@ impl Connection {
     /// Close the connection. Closing twice is fine; using it afterwards raises ProgrammingError.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         let taken = py.detach(|| self.inner.lock().unwrap_or_else(|p| p.into_inner()).take());
-        if let Some(conn) = taken {
-            conn.close().map_err(|(_, e)| to_py_err(py, e))?;
-        }
-        Ok(())
+        let closed = match taken {
+            Some(conn) => conn.close().map_err(|(_, e)| to_py_err(py, e)),
+            None => Ok(()),
+        };
+        // Let go of the data folder once the connection is closed, so a move can run.
+        self.in_use.lock().unwrap_or_else(|p| p.into_inner()).take();
+        closed
     }
 
     fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -595,10 +614,10 @@ fn open_database(
 ) -> PyResult<Connection> {
     let scripts = scripts(migrations);
     let p = path.clone();
-    let conn = py
-        .detach(move || database::open_with(&p, &scripts))
+    let (conn, in_use) = py
+        .detach(move || database::open_archive_with(&p, &scripts))
         .map_err(|e| core_err(py, e))?;
-    Ok(Connection::wrap(conn, path))
+    Ok(Connection::wrap_in_use(conn, in_use, path))
 }
 
 /// A bare connection with no settings or upgrades: for tests and for looking without changing anything.
@@ -680,6 +699,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     settings::register(m)?;
     // The recall tools (R7)
     tools::register(m)?;
+    // Choosing and moving the data folder (Phase 6 Step E)
+    datafolder::register(m)?;
     m.add_function(wrap_pyfunction!(app_name, m)?)?;
     Ok(())
 }
