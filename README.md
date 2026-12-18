@@ -3,7 +3,7 @@
 **The memory engine for Frazy AI: your AI chats, kept private and recalled when you ask.**
 
 ChatRecall is the open-source memory behind **Frazy AI**, a private chat app that runs local models on your own
-devices (in development, in its own repository). ChatRecall keeps every conversation in one private, searchable
+devices (in development at [frazyai/frazyai](https://github.com/frazyai/frazyai)). ChatRecall keeps every conversation in one private, searchable
 archive on your machine and gives the model tools to look things up in it: search, recall of earlier chats,
 memory packages you approve, local incognito mode, and deletions that really erase. Its core is written in Rust,
 so the same engine can run on the Mac and, later, the phone.
@@ -16,7 +16,7 @@ happened in the other app or with a different model.
 > You decide what to retrieve, what to share, and when to use it.
 
 > **Status: early development.** The port of the core from Python to Rust is done (December 2026). ChatRecall
-> is now the memory engine for the Frazy AI app, whose work starts in a separate repository. Everything
+> is now the memory engine for the Frazy AI app, developed at [frazyai/frazyai](https://github.com/frazyai/frazyai). Everything
 > described below works today; Jan and LM Studio will become a one-time import into the app. See
 > [Where it's going](#where-its-going) and the [roadmap](ROADMAP.md).
 
@@ -37,7 +37,7 @@ happened in the other app or with a different model.
 
 ## Where it's going
 
-Decided 2026-12-16 (details and open questions in the [roadmap](ROADMAP.md#chatrecall-app)):
+Decided 2026-12-16 (details and open questions in [Frazy's roadmap](https://github.com/frazyai/frazyai/blob/main/ROADMAP.md)):
 
 - **Frazy AI, our own chat app, with ChatRecall built in as its memory.** Not a fork of Jan. Jan and LM Studio
   are no longer the target; your existing chats from them come in once, through a one-time import

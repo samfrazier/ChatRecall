@@ -1,14 +1,15 @@
 # ChatRecall Roadmap
 
 Status: agreed 2026-11-17, reviewed 2026-11-19. **Direction changed 2026-12-16:** ChatRecall becomes the memory of
-our own chat app, and Jan and LM Studio are no longer used (see [ChatRecall app](#chatrecall-app)). Phases 0–5 and Phase 6
+our own chat app, and Jan and LM Studio are no longer used (see [The Frazy app](#the-frazy-app)). Phases 0–5 and Phase 6
 Steps A–C are done; the rest of Phase 6 is re-scoped for the app and Phase 7 is dropped. Design background is in
 [docs/design.md](docs/design.md).
 
 **2026-12-18: this repository is the memory engine for the Frazy AI project.** The Rust port (R1–R8) is done. The app
-itself moves to its own repository, Frazy, which starts with an F0 trial (the bundled model engine, a Tauri vs SwiftUI
-comparison for the screens, and calling this core from outside Python). When it is created, the [ChatRecall app](#chatrecall-app)
-section below moves there. See the "Frazy app" row under Decisions for what stays here and what moves.
+itself lives in its own repository, [frazyai/frazyai](https://github.com/frazyai/frazyai) (created 2026-12-18), which starts
+with an F0 trial (the bundled model engine, a Tauri vs SwiftUI comparison for the screens, and calling this core from
+outside Python). The app plan moved there; see [The Frazy app](#the-frazy-app) and the "Frazy app" row under Decisions
+for what stays here and what moves.
 
 ## Decisions
 
@@ -23,7 +24,7 @@ section below moves there. See the "Frazy app" row under Decisions for what stay
 | Supported apps | *Changed 2026-12-16:* **our own app only**; Jan and LM Studio as a one-time import. Before: Jan and LM Studio in v0.1; Ollama clients later |
 | Name | **ChatRecall** (package and command `chatrecall`). Renamed from LocalRecall to avoid confusion with [mudler/LocalRecall](https://github.com/mudler/LocalRecall); PyPI name free as of 2026-11-17, publish before or at v0.1 to keep it |
 | License | **AGPL-3.0-only**, with a contributor license agreement ([CLA.md](CLA.md)) (decided 2026-12-17; MIT before, never published). Open source, but copies must stay open, including ones run as a service. The CLA keeps app-store releases and dual (commercial) licensing possible. Every source file carries an SPDX tag, checked by a test. Names and logos are protected by trademark, not by the license |
-| Frazy app | **Its own repository, open source under AGPL-3.0-only** with the same CLA (decided 2026-12-18). **Stays here:** the Rust memory core, the memory tool definitions, sync-ready storage (device IDs, change log, deletion records), the data folder and `move`, the CLI, the MCP server and the importers. **Moves to Frazy:** the screens, the bundled llama.cpp engine and model manager, the hub service (Phase 6 D and F), pairing and sync between devices, and the phone apps. The app uses this core as a tagged git dependency. Where the repository lives (a `frazyai`-style organization or the owner's account) is decided when it is created |
+| Frazy app | **Its own repository, open source under AGPL-3.0-only** with the same CLA (decided 2026-12-18). **Stays here:** the Rust memory core, the memory tool definitions, sync-ready storage (device IDs, change log, deletion records), the data folder and `move`, the CLI, the MCP server and the importers. **Moves to Frazy:** the screens, the bundled llama.cpp engine and model manager, the hub service (Phase 6 D and F), pairing and sync between devices, and the phone apps. The app uses this core as a tagged git dependency (first `v0.1.0-alpha.1`). Lives at [frazyai/frazyai](https://github.com/frazyai/frazyai), in the `frazyai` organization, public from the first commit (2026-12-18) |
 | GitHub repo | **Public** (as of 2026-12-18; the plan was private until v0.1, and it went public earlier, under the AGPL and the [CLA](CLA.md)), under the owner's personal account (the `ChatRecall` organization name is taken; `chat-recall` is free if one is ever needed). Created with docs only before Phase 1 |
 | Tools and side effects | **Tools only read, unless you turn one on.** Every MCP tool only reads the archive. A tool that changes anything (saving a memory package, writing an export file) is off until the user enables it, so a model can never change anything they haven't allowed (agreed 2026-11-19) |
 | Your data in the code | **Never.** Tests, fixtures and docs use made-up examples, never the owner's chats or what they typed in test chats. Before every commit, the new content is scanned against the real archive (chat titles and message passages, compared without printing them) plus paths, names and emails (agreed 2026-11-19) |
@@ -276,27 +277,12 @@ instruction telling them to look things up, so the app's own instructions should
   - Only available while a model is loaded; everything else keeps working without it
   - In chat, the model the user is talking to can summarize recall results directly, so saved summaries are a convenience, not a requirement
 
-## ChatRecall app
-**Direction decided 2026-12-16; the details below are for review.** Nothing in this section starts until the open
-questions in Step 0 are settled.
-
-**The idea:** a memory-first chat app of our own, with ChatRecall's core inside it, running local models through its own
-model engine, on the Mac first and then the phone. It is not a fork of Jan: a fork would mean rewriting the memory layer
-in Rust/TypeScript, merging a fast-moving upstream forever, and carrying Jan's own memory alongside ours.
-
-### What carries over, and what changes
-Carries over unchanged: the archive and keyword search, recall ranking, memory packages and their approval, local incognito
-mode, deletions that really erase and stay erased, readable copies, exports, the settings file, the one-saver lock and the
-always-on service (which becomes the hub).
-
-Changes:
-- **Chats are written by the app straight into the archive**, as their own source, instead of being read from another app's files
-- **Recall is built in.** The app calls ChatRecall's core directly instead of going through MCP. The model still gets recall as
-  tools, using the same tool definitions and descriptions that were tuned in Phases 3–5
-- **Jan and LM Studio become a one-time import:** the existing importers bring the user's history into the app once; after
-  that ChatRecall stops saving from them (turned off in both apps). The importers stay, but aren't kept up to date with
-  future versions of Jan or LM Studio
-- **The MCP server stays as it is** but isn't developed further until its future is decided (Step 0)
+## The Frazy app
+**Moved 2026-12-18** to its own repository, [frazyai/frazyai](https://github.com/frazyai/frazyai), with its
+[roadmap](https://github.com/frazyai/frazyai/blob/main/ROADMAP.md): the app's idea, how devices work together, its ground
+rules, its steps (starting with the F0 trial), the defender and the open Step 0 questions. Frazy uses this core as a
+tagged git dependency, starting at `v0.1.0-alpha.1`. What stays here is the core work the app plan asked for: the port
+to Rust and sync-ready storage, below.
 
 ### Porting the core to Rust
 Decided 2026-12-16; **this plan is for review**, and the port starts only on the go-ahead.
@@ -468,50 +454,19 @@ copies of the same logic never live longer than one step. Bindings for Swift and
 **Done when:** every module above runs in Rust, all tests pass on all 3 OSes, the Python versions are gone, and the core
 builds for the iPhone.
 
-### How devices work together: the user picks
-One device is the **hub** (normally the Mac, running the Phase 6 service). Every other device picks a mode in its settings:
-
-| Mode | Where the memory is | Works when the hub is unreachable? |
-|---|---|---|
-| **Remote** | Only on the hub; the device asks the hub | No |
-| **Own copy** | A full copy on the device, synced with the hub when both can reach each other | Yes (recall from its copy) |
-| **Automatic** | A copy on the device; uses the hub when reachable, its own copy otherwise | Yes |
-
-The app looks and behaves the same in every mode; only where the memory comes from changes. The mode can be changed later:
-switching to Remote offers to erase the device's copy, and switching to Own copy downloads it.
-
-### Ground rules
-- **AGPL's network rule:** whenever another device uses the app's screens through the hub (Remote mode), the app shows an
-  **About → Source code** link to the source of the exact version it runs
-- **No cloud, in any mode.** Devices talk directly, on the home network or through a private link the user sets up
-  (e.g. Tailscale). No ChatRecall server exists. If a relay is ever offered, it only sees encrypted data
-- **Devices pair explicitly** (a code or QR shown on the hub); an unpaired device gets nothing. Unpairing removes its
-  access, and in Own copy mode offers to erase its copy
-- **Sync-ready data from day one**, even though syncing ships later: every chat and memory item records which device made it,
-  changes are kept as a log (added / edited / deleted), and deletions leave a record (as `forgotten_chats` does today), so
-  a chat deleted on one device is deleted on all of them and never comes back from a device that was offline
-- **Never sync the database file itself** (iCloud/Dropbox can corrupt a live SQLite file, see Phase 6); devices exchange the change log
-- **Existing promises carry over:** tools only read unless turned on, model saves need approval, incognito chats are never
-  saved or synced, deletions really erase, no telemetry
-- Own copy mode puts all of the user's chats on that device; the app says so plainly when the mode is picked
-- Small models need to be told to look things up (learned in Phases 3–5): the app's own instructions to the model say so
-
-### Steps
-- **Step 0 — Decide:** the open questions below
-- **Port — the core to Rust:** steps R0–R8 above
-- **Step 1 — Finish Phase 6 for the hub, in Rust:** Step E (data folder and `move`) done here (2026-12-18); Step D (the hub service, macOS) and Step F (the hub check) are built in Frazy, with Remote mode (see Decisions)
+### Sync-ready storage (the app plan's Step 2)
 - **Step 2 — Sync-ready storage:** schema change for device IDs, the change log and deletion records, on the current archive.
   No syncing yet. Useful on its own: the log makes "what changed since…" cheap.
   **Built (2026-12-18), schema v7:**
   - **Device ID:** made once per archive (`settings.device_id`); `move` keeps it. A backup copied to a second machine
-    carries the same ID, which pairing (Step 4) must catch
+    carries the same ID, which pairing (Frazy's Step 4) must catch
   - **uids:** every chat, message and memory package has a random `uid` (the same on every device, unlike the numbered
     IDs) and records the `device` that made it. Existing items get one in the upgrade
   - **The change log** (`changes`): order number, device, time, kind (chat / message / package), uid, the chat's uid,
     and added / edited / deleted. IDs and times only, never text, so deleting still erases. Database triggers write it,
     so no write path can skip it. Not logged: when a chat was last read, and whether its file is still in its app
     (this device's own bookkeeping). A deleted chat is one row (its messages go with it). The log starts at the
-    upgrade (what was there before isn't written into it) and is never cleaned up yet (Step 5)
+    upgrade (what was there before isn't written into it) and is never cleaned up yet (Frazy's Step 5)
   - **Deletion records:** a deleted chat or package leaves a "deleted" row with its uid. `forgotten_chats` still stops
     a deleted imported chat from being saved again; a restored chat comes back as a new item with a new uid
   - **`chatrecall changes [--since N] [--json]`:** reads the log, naming items as they are now
@@ -521,70 +476,7 @@ switching to Remote offers to erase the device's copy, and switching to Own copy
     upgrade takes 7 ms, every table is identical, the file grows from 958 KB to 1.03 MB. A full sync of the real apps
     into a new archive takes the same time as before (0.16 s) and logs 80 chats and 240 messages
   - **Left for later:** the "sensitive" marker for defender facts waits for the defender's design; the conflict rule
-    and log cleanup are Step 5
-- **Step 3 — The Mac app:** screens built with Tauri 2 (proposed: web-tech screens around the Rust core, which also run on
-  phones and can be served to a phone's browser for Remote mode), chat window, the bundled llama.cpp engine (started and stopped by the app), a small model manager
-  (a short list of tested models, downloads from Hugging Face only when the user asks, a check that a model fits in
-  memory), recall built in, chats saved into the archive, and the one-time import of Jan and LM Studio history. The app
-  talks to the engine only through its OpenAI-style chat API, so engine updates stay contained.
-  **Done when:** a new chat in the app can recall an earlier one, including an imported one; deleting a chat in the app
-  really erases it; incognito chats aren't saved; it works with the internet off
-- **Step 4 — Remote mode:** pairing, and the phone (or another computer) using the hub over the home network or a private link
-- **Step 5 — Own copy mode, then Automatic:** sync through the change log, the conflict rule, re-sync after long offline gaps
-- **Later — bring your own model:** load any compatible GGUF model from disk or Hugging Face, with a warning that untested
-  models may be worse at recall
-- **Step 6 — Optional model on the phone (llama.cpp there too):** only after a test shows a ~4B model handles recall acceptably on a phone
-  (speed, battery, heat)
-
-**Done when (whole plan):** on a Mac and a phone, a chat saved on one is recallable on the other in every mode the user picks;
-a chat deleted on either is gone on both, including after one was offline; and nothing ever leaves the user's devices.
-
-### Defender: helping people defend themselves online
-Decided 2026-12-18. The project's second intention: help people defend their online presence against scammers, other
-attackers and AI agents. It builds on what makes the app different, a private AI that knows its user, instead of competing
-head-on with the protections Google, Apple and security companies already ship. In this order:
-
-1. **Scams first, as a personal second opinion.** Start inside the app with **"Is this a scam?"**: the user pastes or
-   shares a message (text, email, a link, a call they describe) and the local model checks it, including against what the
-   memory knows about them: which bank they really use, who their real contacts are, a family code word they chose. For
-   example: *"This says it's from your bank, but you bank somewhere else."* Generic filters know scam patterns; only a
-   private memory knows the person. Natural extension: **family protection**, e.g. helping someone check things for an
-   older parent
-2. **An agent guard, built into the app from the day it gets tools** (web pages, files, email): content from outside is
-   marked as untrusted, hidden instructions in it are never followed, and actions need the user's approval. A safety
-   feature of the app, not a separate product
-3. **Exposure later** (data brokers, leaked accounts, what's public about the user): most likely by working with an
-   existing open-source tool rather than building one
-
-Ground rules for the defender:
-- **Local only.** Messages checked never leave the device; the same promises as the rest of the app (no cloud, no telemetry)
-- **Nothing is read without being asked.** The app checks what the user gives it; watching mail or messages automatically,
-  if ever, is opt-in and per source
-- **A second opinion, not a guarantee.** Answers explain the warning signs and say how sure they are, and the app says
-  plainly that a message it doesn't flag can still be a scam
-- **Personal facts for the defender are memory the user controls**: they see, edit and delete them like any memory package
-
-Background (2026-12-18): AI-powered scams are the largest harm (the FBI logged about $893 million in reported AI-related
-losses for 2025); Google already runs on-device scam detection in Android's Phone and Messages apps; data-broker removal is
-crowded (paid services, plus several open-source local tools in 2026); defence against prompt injection is mostly
-enterprise tooling so far.
-
-### Open questions (Step 0)
-- ~~Model engine~~ — decided 2026-12-16: llama.cpp built in, no other engine (see Decisions)
-- ~~Core language~~ — decided 2026-12-16: Rust, ported first (see Decisions)
-- **Screens:** Tauri 2 (proposed; web-tech screens on Mac, iPhone and Android around the Rust core) or native SwiftUI on Apple
-  devices (calls the Rust core through UniFFI; best feel, Apple only)
-- **Phone platform first:** iPhone, Android, or the web page
-- **What the agent does:** memory-first chat only (recall and saving), or later also actions (files, reminders, web)? On
-  2026-12-12 the answer was "neither for now"; this plan assumes memory-first chat only
-- **Conflict rule** for a memory package edited on two devices while apart: keep both and show them, or newest wins
-- **Which settings follow the user** to every device (incognito marker, tool switches) and which stay per device (mode, data folder)
-- **The MCP server's future:** keep it so other apps that speak MCP can still reach the memory, or retire it
-- ~~Audience~~ — decided 2026-12-17: **others too**, not only the owner. The app needs real packaging (signed and notarized,
-  updates), a privacy policy, setup that picks a model the Mac can handle, and a small beta before a public release
+    and log cleanup are Frazy's Step 5
 
 ## Later
 - Optional encryption at rest
-- Ideas saved for the app's interface:
-  - An on/off **incognito toggle** per chat (the same setting as the title marker)
-  - The "know where your data is" view: paths, sizes, chats per source, open-folder button
