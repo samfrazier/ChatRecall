@@ -172,7 +172,7 @@ def test_config_show_set_unset(capsys, no_env_home):
         (["set", "colour", "blue"], "Unknown setting"),
         (["set", "interval", "0"], "at least 1"),
         (["set", "mirror-deletions", "maybe"], "on or off"),
-        (["set", "data-folder", "/somewhere"], "can't be changed"),
+        (["unset", "data-folder"], "isn't changed by removing the setting"),
     ],
 )
 def test_config_refuses_bad_values_and_writes_nothing(capsys, no_env_home, args, words):

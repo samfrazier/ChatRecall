@@ -33,7 +33,7 @@ from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 
-from chatrecall import __version__
+from chatrecall import __version__, _core
 from chatrecall.core import SCHEMA_VERSION, Archive, open_database, search
 from chatrecall.core import settings as settings_mod
 from chatrecall.core.database import DatabaseError
@@ -783,11 +783,6 @@ def _config_key(name: str) -> str:
 
 
 def _config_value(key: str, raw: str) -> object:
-    if key == "data_folder":
-        raise CommandError(
-            "The data folder can't be changed with `config set` yet: moving the archive safely comes in a"
-            " later update. Until then, CHATRECALL_HOME or --db choose another archive."
-        )
     if key in ("jan_folder", "lmstudio_folder"):
         app = apps.APPS["jan" if key == "jan_folder" else "lmstudio"]
         folder = Path(raw).expanduser().resolve()
@@ -843,6 +838,13 @@ def cmd_config(args: argparse.Namespace) -> int:
         return 0
 
     key = _config_key(args.key)
+    if key == "data_folder":
+        if args.action == "set":  # changing the data folder moves the archive there
+            return _move_data_folder(args, args.value, yes=False, remove_old=None)
+        raise CommandError(
+            "The data folder isn't changed by removing the setting: the archive would be left behind. To go back"
+            f" to the default folder, move there: `chatrecall move {_core.data_folder_default()}`."
+        )
     if args.action == "set":
         setattr(s, key, _config_value(key, args.value))
     elif s.get(key) is None:
@@ -864,6 +866,106 @@ def cmd_config(args: argparse.Namespace) -> int:
         "ChatRecall reads its settings when it starts: restart it in your chat apps (and the service) to use this."
     )
     return 0
+
+
+# ---------------------------------------------------------------------------------------------- move
+_STAGES = {
+    "copying archive": "Copying the archive…",
+    "copying files": "Copying readable copies, exports and logs…",
+    "checking": "Checking the copy against the original…",
+    "switching": "Switching over…",
+}
+
+
+def _size(n: int) -> str:
+    return f"{n / 1_048_576:.1f} MB"
+
+
+def _ask_yes(question: str) -> bool:
+    with suppress(EOFError):  # Ctrl-D: no
+        return input(f"{question} Type yes to go ahead: ").strip().lower() == "yes"
+    return False
+
+
+def _move_data_folder(args: argparse.Namespace, raw: str, *, yes: bool, remove_old: bool | None) -> int:
+    r = _resolved(args)
+    if r.db_from in ("--db", "CHATRECALL_HOME"):
+        how = "--db" if r.db_from == "--db" else "the CHATRECALL_HOME environment variable"
+        raise CommandError(
+            f"This archive is chosen by {how}, which overrides the settings file, so moving it wouldn't take"
+            f" effect. Run the move without {how}."
+        )
+    current = r.db_path.parent
+    target = Path(raw).expanduser()
+    if not target.is_absolute():
+        target = Path.cwd() / target
+    findings = _core.data_folder_check(current, target)
+    refusals = [message for level, _, message in findings if level == "refusal"]
+    warnings = [message for level, _, message in findings if level == "warning"]
+    if refusals:
+        raise CommandError("\n".join(refusals) + "\nNothing was moved.")
+    for w in warnings:
+        _out(f"Warning: {w}")
+    if warnings and not yes:
+        if not sys.stdin.isatty():
+            raise CommandError("Moving there needs confirmation: run it in a terminal, or add --yes.")
+        if not _ask_yes("Move there anyway?"):
+            _out("Nothing moved.")
+            return 1
+    _out(f"Moving your data from {current} to {target}.")
+    try:
+        report = _core.data_folder_move(
+            current,
+            target,
+            r.settings.path,
+            accept_warnings=True,
+            progress=lambda stage: _out(f"  {_STAGES.get(stage, stage)}"),
+        )
+    except _core.MoveError as e:
+        raise CommandError(str(e)) from None
+    except OSError as e:
+        raise CommandError(f"The move stopped ({e.__class__.__name__}: {e}).") from None
+    r.settings.data_folder = report["data_folder"]  # what was saved, so this run's view matches the file
+    r.settings.exists = True
+    _out(
+        f"Moved {_plural(report['chats'], 'chat')} and {_plural(report['files'], 'file')}"
+        f" ({_size(report['bytes'])}) to {report['to']}. Everything was checked against the original."
+    )
+    _out(f"The settings file ({r.settings.path}) now points there.")
+    _out("Restart ChatRecall in your chat apps (and the service) so they use the new folder.")
+    if remove_old is None:
+        remove_old = (
+            not yes
+            and sys.stdin.isatty()
+            and _ask_yes(f"Remove the old copy in {current}? It still holds all of your chats.")
+        )
+    if remove_old:
+        return _remove_old_copy(current)
+    _out(
+        f"The old copy is still in {current}. ChatRecall won't use it again. To remove it:"
+        f" `chatrecall move --remove-old-copy {current}`."
+    )
+    return 0
+
+
+def _remove_old_copy(folder: Path) -> int:
+    try:
+        files, size = _core.data_folder_remove_moved(folder)
+    except _core.MoveError as e:
+        raise CommandError(str(e)) from None
+    _out(f"Removed the old copy from {folder} ({_plural(files, 'file')}, {_size(size)}).")
+    _out(f"{_core.MOVED_FILENAME} stays there, so nothing starts a new archive in the old folder.")
+    return 0
+
+
+def cmd_move(args: argparse.Namespace) -> int:
+    if args.remove_old_copy is not None:
+        if args.path is not None:
+            raise CommandError("Give either a folder to move to, or --remove-old-copy FOLDER, not both.")
+        return _remove_old_copy(Path(args.remove_old_copy).expanduser().absolute())
+    if args.path is None:
+        raise CommandError("Say where to move your data, e.g. `chatrecall move ~/ChatRecall`.")
+    return _move_data_folder(args, args.path, yes=args.yes, remove_old=True if args.remove_old else None)
 
 
 MCP_SERVER_NAME = "chatrecall"
@@ -1112,6 +1214,17 @@ def build_parser() -> argparse.ArgumentParser:
     q = cfg.add_parser("unset", help="remove a setting, so its default applies again")
     q.add_argument("key", metavar="SETTING")
     p.set_defaults(func=cmd_config)
+
+    p = sub.add_parser("move", help="move your data (archive, copies, exports) to another folder, safely")
+    p.add_argument("path", nargs="?", metavar="FOLDER", help="the new data folder")
+    p.add_argument(
+        "--yes", action="store_true", help="don't ask: go ahead despite warnings, keep the old copy"
+    )
+    p.add_argument("--remove-old", action="store_true", help="remove the old copy once the move is done")
+    p.add_argument(
+        "--remove-old-copy", metavar="OLD_FOLDER", help="later: remove the copy a move left in OLD_FOLDER"
+    )
+    p.set_defaults(func=cmd_move)
 
     p = sub.add_parser("delete", help="permanently delete one chat from the archive")
     p.add_argument("ref", metavar="ID", help="ChatRecall ID (from `list`) or the start of the app's chat ID")

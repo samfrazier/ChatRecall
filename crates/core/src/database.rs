@@ -34,6 +34,10 @@ pub enum Error {
     NoWal(String),
     /// This SQLite lacks FTS5 (can't happen with the bundled one; kept as a guard).
     NoFts5,
+    /// The archive was moved to another folder (`MOVED.json` is here); `None`: the marker can't be read.
+    Moved(std::path::PathBuf, Option<std::path::PathBuf>),
+    /// A move of this data folder is running right now.
+    Moving(std::path::PathBuf),
     Sqlite(rusqlite::Error),
 }
 
@@ -48,6 +52,14 @@ impl fmt::Display for Error {
             Error::NoFts5 => write!(
                 f,
                 "This SQLite lacks FTS5 full-text search, which ChatRecall needs."
+            ),
+            Error::Moved(folder, to) => {
+                f.write_str(&crate::datafolder::moved_message(folder, to.as_deref()))
+            }
+            Error::Moving(folder) => write!(
+                f,
+                "ChatRecall's data folder ({}) is being moved right now. Try again when the move is done.",
+                folder.display()
             ),
             Error::Sqlite(e) => write!(f, "{e}"),
         }
@@ -191,6 +203,35 @@ pub fn open_with<S: AsRef<str>>(path: &str, migrations: &[S]) -> Result<Connecti
     configure(&conn, in_memory)?;
     migrate_with(&conn, migrations)?;
     Ok(conn)
+}
+
+/// Open the archive at `path` for use: refuses a folder the archive was moved away from, and holds the folder's
+/// in-use lock (shared) for as long as the returned guard lives, so a move can't happen meanwhile.
+pub fn open_archive(path: &str) -> Result<(Connection, Option<crate::datafolder::InUse>)> {
+    open_archive_with(path, &MIGRATIONS)
+}
+
+pub fn open_archive_with<S: AsRef<str>>(
+    path: &str,
+    migrations: &[S],
+) -> Result<(Connection, Option<crate::datafolder::InUse>)> {
+    if path == MEMORY {
+        return Ok((open_with(path, migrations)?, None));
+    }
+    let folder = match Path::new(path).parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    if let Some(to) = crate::datafolder::moved_to(&folder) {
+        return Err(Error::Moved(folder, to));
+    }
+    let in_use = match crate::datafolder::InUse::shared(&folder) {
+        Ok(Some(guard)) => Some(guard),
+        Ok(None) => return Err(Error::Moving(folder)),
+        Err(_) => None, // a folder ChatRecall can't make a lock file in: opening reports the real problem
+    };
+    let conn = open_with(path, migrations)?;
+    Ok((conn, in_use))
 }
 
 #[cfg(test)]

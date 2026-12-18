@@ -233,6 +233,21 @@ take over within one round.
 
 - `chatrecall service install / uninstall / status` using each OS's native mechanism (launchd, Windows startup task, systemd user service)
 - Low idle resource use; only changed files get processed
+**Step E (2026-12-18), built, in Rust:** `chatrecall move FOLDER` (and `config set data-folder FOLDER`, the same move)
+copies the archive with SQLite's own snapshot and ChatRecall's folders (readable copies, exports, logs), checks the copy
+(SQLite's integrity check, every table row by row, every file byte for byte), and only then switches the settings file
+over. The old folder gets a `MOVED.json` marker, so nothing starts a new, empty archive there (opening it says where the
+archive went); removing the old copy is asked for, or `--remove-old`, or later `move --remove-old-copy OLD_FOLDER`. Every
+ChatRecall process that has the archive open holds the folder's new **in-use lock**, so a move refuses while a chat
+app's MCP server, the service or another command uses it (older savers are caught by the saver lock). Refused: network
+drives, a folder inside the current one (or the reverse), a folder that already holds an archive or ChatRecall's
+folders, too little free space, a move chosen by `--db` or `CHATRECALL_HOME`. Warned and confirmed: folders that iCloud
+Drive, Dropbox, OneDrive, Google Drive, Box or Nextcloud sync (on macOS also Desktop and Documents), removable drives. A
+moved folder is readable only by its owner. Moving back to the default folder clears the setting. `config unset
+data-folder` points to `move` instead of leaving the archive behind. Decided: no `chatrecall setup` (the app asks on
+first run, with the core's folder check); D and F move to Frazy (see Decisions). Checked on a copy of the real archive:
+81 chats, all 12 tables and 89 files identical after the move. 437 Python and 29 Rust tests pass.
+
 - **Choose where your data lives** (part three of three; needs the settings file this phase introduces):
   - `chatrecall setup` asks where to keep your chats on first run (default offered); `chatrecall config data-folder PATH` changes it later
   - One small settings file in a fixed per-OS place records the choice; every command, MCP server and the service read it, so app configs never need `--db`
@@ -484,7 +499,7 @@ switching to Remote offers to erase the device's copy, and switching to Own copy
 ### Steps
 - **Step 0 — Decide:** the open questions below
 - **Port — the core to Rust:** steps R0–R8 above
-- **Step 1 — Finish Phase 6 for the hub, in Rust:** Step D (service install, macOS), Step E (data folder and `move`), Step F (the new check)
+- **Step 1 — Finish Phase 6 for the hub, in Rust:** Step E (data folder and `move`) done here (2026-12-18); Step D (the hub service, macOS) and Step F (the hub check) are built in Frazy, with Remote mode (see Decisions)
 - **Step 2 — Sync-ready storage:** schema change for device IDs, the change log and deletion records, on the current archive.
   No syncing yet. Useful on its own: the log makes "what changed since…" cheap
 - **Step 3 — The Mac app:** screens built with Tauri 2 (proposed: web-tech screens around the Rust core, which also run on
