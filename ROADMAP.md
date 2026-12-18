@@ -504,6 +504,36 @@ switching to Remote offers to erase the device's copy, and switching to Own copy
 **Done when (whole plan):** on a Mac and a phone, a chat saved on one is recallable on the other in every mode the user picks;
 a chat deleted on either is gone on both, including after one was offline; and nothing ever leaves the user's devices.
 
+### Defender: helping people defend themselves online
+Decided 2026-12-18. The project's second intention: help people defend their online presence against scammers, other
+attackers and AI agents. It builds on what makes the app different, a private AI that knows its user, instead of competing
+head-on with the protections Google, Apple and security companies already ship. In this order:
+
+1. **Scams first, as a personal second opinion.** Start inside the app with **"Is this a scam?"**: the user pastes or
+   shares a message (text, email, a link, a call they describe) and the local model checks it, including against what the
+   memory knows about them: which bank they really use, who their real contacts are, a family code word they chose. For
+   example: *"This says it's from your bank, but you bank somewhere else."* Generic filters know scam patterns; only a
+   private memory knows the person. Natural extension: **family protection**, e.g. helping someone check things for an
+   older parent
+2. **An agent guard, built into the app from the day it gets tools** (web pages, files, email): content from outside is
+   marked as untrusted, hidden instructions in it are never followed, and actions need the user's approval. A safety
+   feature of the app, not a separate product
+3. **Exposure later** (data brokers, leaked accounts, what's public about the user): most likely by working with an
+   existing open-source tool rather than building one
+
+Ground rules for the defender:
+- **Local only.** Messages checked never leave the device; the same promises as the rest of the app (no cloud, no telemetry)
+- **Nothing is read without being asked.** The app checks what the user gives it; watching mail or messages automatically,
+  if ever, is opt-in and per source
+- **A second opinion, not a guarantee.** Answers explain the warning signs and say how sure they are, and the app says
+  plainly that a message it doesn't flag can still be a scam
+- **Personal facts for the defender are memory the user controls**: they see, edit and delete them like any memory package
+
+Background (2026-12-18): AI-powered scams are the largest harm (the FBI logged about $893 million in reported AI-related
+losses for 2025); Google already runs on-device scam detection in Android's Phone and Messages apps; data-broker removal is
+crowded (paid services, plus several open-source local tools in 2026); defence against prompt injection is mostly
+enterprise tooling so far.
+
 ### Open questions (Step 0)
 - ~~Model engine~~ — decided 2026-12-16: llama.cpp built in, no other engine (see Decisions)
 - ~~Core language~~ — decided 2026-12-16: Rust, ported first (see Decisions)
@@ -515,7 +545,8 @@ a chat deleted on either is gone on both, including after one was offline; and n
 - **Conflict rule** for a memory package edited on two devices while apart: keep both and show them, or newest wins
 - **Which settings follow the user** to every device (incognito marker, tool switches) and which stay per device (mode, data folder)
 - **The MCP server's future:** keep it so other apps that speak MCP can still reach the memory, or retire it
-- **Audience:** a tool for the owner, or something others install; it decides how much polish, packaging and support it needs
+- ~~Audience~~ — decided 2026-12-17: **others too**, not only the owner. The app needs real packaging (signed and notarized,
+  updates), a privacy policy, setup that picks a model the Mac can handle, and a small beta before a public release
 
 ## Later
 - Optional encryption at rest
