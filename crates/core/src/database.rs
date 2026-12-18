@@ -235,6 +235,56 @@ pub fn open_archive_with<S: AsRef<str>>(
     Ok((conn, in_use))
 }
 
+/// An open archive for an app: the connection, the data folder's in-use lock and the path, kept together so the
+/// lock can't be dropped while the connection is still in use. Opening refuses a folder the archive was moved
+/// away from, and a folder being moved right now, as [`open_archive`] does. The connection is closed before the
+/// lock is released. `Connection` isn't `Sync`: an app that shares one archive between threads wraps it in a
+/// `Mutex`.
+pub struct Archive {
+    // Field order is drop order: the connection closes first, then the lock goes.
+    conn: Connection,
+    _in_use: Option<crate::datafolder::InUse>,
+    path: std::path::PathBuf,
+}
+
+impl Archive {
+    /// Open (creating if needed) the archive at `path`, upgrading it to the latest schema.
+    /// `":memory:"` gives a temporary in-memory archive (for tests), with no lock.
+    pub fn open(path: &str) -> Result<Archive> {
+        let (conn, in_use) = open_archive(path)?;
+        Ok(Archive {
+            conn,
+            _in_use: in_use,
+            path: path.into(),
+        })
+    }
+
+    /// The connection, for the core's functions (`archive::`, `search::`, `tools::` and the others).
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// The archive file this was opened from, as given.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The archive's schema version (after the upgrades opening applied).
+    pub fn schema_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?)
+    }
+}
+
+impl std::ops::Deref for Archive {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +312,39 @@ mod tests {
             .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
             .unwrap();
         assert_eq!(fk, 1);
+    }
+
+    #[test]
+    fn archive_handle_keeps_the_lock_and_refuses_a_moved_or_moving_folder() {
+        use crate::datafolder::{InUse, MOVED_FILENAME};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chatrecall.db");
+        let archive = Archive::open(path.to_str().unwrap()).unwrap();
+        assert_eq!(archive.path(), path.as_path());
+        assert_eq!(archive.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(version(&archive), SCHEMA_VERSION); // derefs to the connection
+        // While it's open, a move can't take the folder.
+        assert!(InUse::exclusive(dir.path()).unwrap().is_none());
+        drop(archive);
+        let moving = InUse::exclusive(dir.path())
+            .unwrap()
+            .expect("free once closed");
+        assert!(matches!(
+            Archive::open(path.to_str().unwrap()),
+            Err(Error::Moving(_))
+        ));
+        drop(moving);
+        std::fs::write(
+            dir.path().join(MOVED_FILENAME),
+            r#"{"moved_to":"/elsewhere"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            Archive::open(path.to_str().unwrap()),
+            Err(Error::Moved(_, Some(_)))
+        ));
+        let in_memory = Archive::open(MEMORY).unwrap();
+        assert_eq!(in_memory.schema_version().unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
