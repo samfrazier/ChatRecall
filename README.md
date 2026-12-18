@@ -1,19 +1,23 @@
 # ChatRecall
 
-**Your local LLM chats, saved automatically and recallable from any app.**
+**The memory engine for Frazy AI: your AI chats, kept private and recalled when you ask.**
 
-ChatRecall quietly archives the conversations you have in [Jan](https://jan.ai) and
-[LM Studio](https://lmstudio.ai) into one private, searchable SQLite database on your own machine.
-When you want something from a past chat, you ask your model, and ChatRecall finds it through
-a local MCP server, even if the chat happened in the other app or with a different model.
+ChatRecall is the open-source memory behind **Frazy AI**, a private chat app that runs local models on your own
+devices (in development, in its own repository). ChatRecall keeps every conversation in one private, searchable
+archive on your machine and gives the model tools to look things up in it: search, recall of earlier chats,
+memory packages you approve, local incognito mode, and deletions that really erase. Its core is written in Rust,
+so the same engine can run on the Mac and, later, the phone.
+
+Today ChatRecall also works on its own: it archives the chats you have in [Jan](https://jan.ai) and
+[LM Studio](https://lmstudio.ai), and your model can recall them through a local MCP server, even if the chat
+happened in the other app or with a different model.
 
 > ChatRecall saves your conversations automatically, but your memories belong to you.
 > You decide what to retrieve, what to share, and when to use it.
 
-> **Status: early development, and changing direction (2026-12-16).** ChatRecall is becoming the memory of
-> **its own local chat app**, first on the Mac and then on the phone, instead of an add-on for Jan and
-> LM Studio. Its core is being ported from Python to Rust so the same core can run on every device. What's
-> described below still works today; Jan and LM Studio will become a one-time import into the app. See
+> **Status: early development.** The port of the core from Python to Rust is done (December 2026). ChatRecall
+> is now the memory engine for the Frazy AI app, whose work starts in a separate repository. Everything
+> described below works today; Jan and LM Studio will become a one-time import into the app. See
 > [Where it's going](#where-its-going) and the [roadmap](ROADMAP.md).
 
 ## Principles
@@ -35,14 +39,18 @@ a local MCP server, even if the chat happened in the other app or with a differe
 
 Decided 2026-12-16 (details and open questions in the [roadmap](ROADMAP.md#chatrecall-app)):
 
-- **Our own chat app, with ChatRecall built in as its memory.** Not a fork of Jan. Jan and LM Studio are no
-  longer the target; your existing chats from them come in once, through a one-time import
+- **Frazy AI, our own chat app, with ChatRecall built in as its memory.** Not a fork of Jan. Jan and LM Studio
+  are no longer the target; your existing chats from them come in once, through a one-time import
+- **Two repositories:** this one is the memory engine (the Rust core, the memory tools, the CLI, the MCP server
+  and the importers). The app (its screens, the model engine, the hub, sync between devices and the phone apps)
+  lives in the Frazy repository. Both are open source under the AGPL
 - **Models run inside the app** with llama.cpp built in: nothing else to install. Bringing your own model
   file comes later
 - **Across your devices, your choice:** the Mac is the hub; each other device either uses the hub
   (Remote), keeps its own copy and syncs (Own copy), or switches between the two (Automatic). No cloud in any mode
-- **A Rust core** shared by every device, ported from today's Python one module at a time behind the
-  existing tests. Step R1 is done: the Rust core now owns every connection to the archive
+- **A Rust core** shared by every device. The port from Python is done (steps R1–R8): the archive, search,
+  recall, memory packages, copies, export, settings and the memory tools all run in Rust, behind the
+  unchanged Python tests
 - The same promises carry over: local only, no telemetry, nothing saved without your say, deletions that
   really erase
 
@@ -76,7 +84,7 @@ changed. Chats you delete in an app stay in the archive, marked as deleted in th
 
 ## Development
 
-The core is being ported to Rust (`crates/`), so building ChatRecall needs the Rust toolchain
+The core is Rust (`crates/`), so building ChatRecall needs the Rust toolchain
 ([rustup](https://rustup.rs)). The Rust core is built into the package as `chatrecall._core`, and it owns every
 connection to the archive: Python's `sqlite3` never opens it.
 
