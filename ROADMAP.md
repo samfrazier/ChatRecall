@@ -17,6 +17,7 @@ Steps A–C are done; the rest of Phase 6 is re-scoped for the app and Phase 7 i
 | Platforms | *Changed 2026-12-16:* **macOS first** (the hub), the phone next; Windows and Linux later. Before: macOS, Windows and Linux from v0.1 |
 | Supported apps | *Changed 2026-12-16:* **our own app only**; Jan and LM Studio as a one-time import. Before: Jan and LM Studio in v0.1; Ollama clients later |
 | Name | **ChatRecall** (package and command `chatrecall`). Renamed from LocalRecall to avoid confusion with [mudler/LocalRecall](https://github.com/mudler/LocalRecall); PyPI name free as of 2026-11-17, publish before or at v0.1 to keep it |
+| License | **AGPL-3.0-only**, with a contributor license agreement ([CLA.md](CLA.md)) (decided 2026-12-17; MIT before, never published). Open source, but copies must stay open, including ones run as a service. The CLA keeps app-store releases and dual (commercial) licensing possible. Every source file carries an SPDX tag, checked by a test. Names and logos are protected by trademark, not by the license |
 | GitHub repo | **Private until v0.1**, under the owner's personal account (the `ChatRecall` organization name is taken; `chat-recall` is free if one is ever needed). Created with docs only before Phase 1 |
 | Tools and side effects | **Tools only read, unless you turn one on.** Every MCP tool only reads the archive. A tool that changes anything (saving a memory package, writing an export file) is off until the user enables it, so a model can never change anything they haven't allowed (agreed 2026-11-19) |
 | Your data in the code | **Never.** Tests, fixtures and docs use made-up examples, never the owner's chats or what they typed in test chats. Before every commit, the new content is scanned against the real archive (chat titles and message passages, compared without printing them) plus paths, names and emails (agreed 2026-11-19) |
@@ -238,7 +239,7 @@ and only one process saves. Before: chats from both apps are archived with Jan a
 ### Phase 7 — Release v0.1.0 (dropped 2026-12-16)
 A release of ChatRecall as a memory add-on for Jan and LM Studio no longer fits: the first release is the app itself. What
 carries over to the app's own release: a full test with the internet off; the README privacy promises (local-only, no
-telemetry, user-controlled deletion); CONTRIBUTING, SECURITY and the MIT license; and re-checking the `chatrecall` name on PyPI
+telemetry, user-controlled deletion); CONTRIBUTING, SECURITY and the license (now AGPL-3.0-only, see Decisions); and re-checking the `chatrecall` name on PyPI
 if a package is still published. Dropped: checking Jan's and LM Studio's folders on Windows and Linux, `mcp-config` for
 `pipx` / `uv tool` installs, and the README model tips for Jan and LM Studio (the lesson stays: small models need an
 instruction telling them to look things up, so the app's own instructions should say so).
@@ -413,6 +414,8 @@ The app looks and behaves the same in every mode; only where the memory comes fr
 switching to Remote offers to erase the device's copy, and switching to Own copy downloads it.
 
 ### Ground rules
+- **AGPL's network rule:** whenever another device uses the app's screens through the hub (Remote mode), the app shows an
+  **About → Source code** link to the source of the exact version it runs
 - **No cloud, in any mode.** Devices talk directly, on the home network or through a private link the user sets up
   (e.g. Tailscale). No ChatRecall server exists. If a relay is ever offered, it only sees encrypted data
 - **Devices pair explicitly** (a code or QR shown on the hub); an unpaired device gets nothing. Unpairing removes its

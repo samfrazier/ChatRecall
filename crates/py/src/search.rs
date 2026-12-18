@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Search for Python: `chatrecall.core.search` is a thin wrapper around these.
 
 use chatrecall_core::search as core;

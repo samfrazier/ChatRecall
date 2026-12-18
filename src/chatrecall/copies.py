@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Readable copies: a Markdown file for every saved chat, so your history is also plain files.
 
 The work is done by the Rust core (``crates/core/src/copies.rs``). Off until the user runs ``chatrecall copies

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """ChatRecall's settings file: one small JSON file in a fixed per-OS place.
 
 It records choices every command, MCP server and the service share, so app configs never need ``--db``:

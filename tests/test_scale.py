@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Phase 1 exit check: 10,000 messages store, reopen and search correctly with no LLM app running."""
 
 import time

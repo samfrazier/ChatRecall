@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The core's data types as Python classes, shaped exactly like the dataclasses they replace: same
 //! constructor (positional or keyword, same defaults), read-only attributes, equality and hashing over all
 //! fields, the same repr, and `metadata` as a real dict (made once per object, as a dataclass holds it).

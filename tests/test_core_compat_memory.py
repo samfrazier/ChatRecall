@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """R4: the memory logic in the Rust core must behave exactly like the Python code it replaced.
 
 The Python code is frozen in tests/reference/ as the specification. Each test builds an archive with many

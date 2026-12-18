@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Phase 6 Step C: the settings file, the order values are decided in, `chatrecall config`, the saver lock."""
 
 from __future__ import annotations

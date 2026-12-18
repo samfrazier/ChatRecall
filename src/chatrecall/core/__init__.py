@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Storage core: the SQLite archive, syncing, and keyword search."""
 
 from chatrecall.core.archive import Archive, ConversationSummary, SyncResult, SyncRun

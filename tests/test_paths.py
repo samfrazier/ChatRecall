@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 from pathlib import Path
 
 from chatrecall.core.paths import default_database_path, default_home

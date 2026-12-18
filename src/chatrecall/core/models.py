@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Data shapes passed between importers, the archive and search.
 
 They are defined in the Rust core (``crates/core/src/models.rs``, exposed by ``crates/py/src/models.rs``) and

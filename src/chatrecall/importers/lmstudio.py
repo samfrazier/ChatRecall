@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Read-only importer for LM Studio (https://lmstudio.ai). See docs/formats.md for the file format.
 
 LM Studio keeps each chat in ``<home>/conversations/<chat id>.conversation.json`` (``<home>`` is

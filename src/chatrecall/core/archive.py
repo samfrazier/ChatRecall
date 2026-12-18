@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The archive: saving chats into SQLite without ever losing what was saved before.
 
 The work is done by the Rust core (``crates/core/src/archive.rs``); this class keeps the archive's

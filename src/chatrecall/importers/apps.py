@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The chat apps ChatRecall reads, in one place: how to find each one and how to sync it."""
 
 from __future__ import annotations

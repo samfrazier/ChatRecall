@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Real deletion: `chatrecall delete`, opt-in mirroring of Jan deletions, and erasure from the files."""
 
 from __future__ import annotations

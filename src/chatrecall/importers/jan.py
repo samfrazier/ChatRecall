@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Read-only importer for Jan (https://jan.ai). See docs/formats.md for the file format.
 
 Jan keeps each chat in ``<data folder>/threads/<thread id>/``: ``thread.json`` (title, model, system

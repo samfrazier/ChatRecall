@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! How recall finds and orders past messages, shared by the recall tools and memory packages.
 //!
 //! The rules were tuned on real cross-app tests (docs/design.md, "How recall_search orders results"):

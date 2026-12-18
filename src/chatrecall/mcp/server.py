@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run ChatRecall as an MCP server: wire the tools to the archive, keep the archive up to date while
 the chat app is open, and log usage (never content)."""
 

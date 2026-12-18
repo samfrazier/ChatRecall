@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Files that still hold a chat after it's deleted from the archive: exports, and copies the user renamed.
 
 A file is matched by what's inside it, not by its name: the app's own chat ID, in the place our exports

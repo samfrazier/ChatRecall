@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The type stub for the Rust core (src/chatrecall/_core.pyi) must describe what the module really offers.
 
 Editors and type checkers only see the stub, so a name, attribute or argument that drifts from the Rust code

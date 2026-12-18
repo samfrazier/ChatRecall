@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Readable copies (`chatrecall copies on`) and the opt-in recall_export tool."""
 
 from __future__ import annotations

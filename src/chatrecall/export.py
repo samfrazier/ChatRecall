@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Exporting archived chats as JSON, JSONL or Markdown.
 
 The work is done by the Rust core (``crates/core/src/export.rs``).

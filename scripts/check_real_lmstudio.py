@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Check the LM Studio importer against your real LM Studio chats, structure only.
 
     python scripts/check_real_lmstudio.py [--lmstudio-dir PATH]

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """A deleted chat is gone everywhere ChatRecall put it, stays gone, and its ID is never used again.
 
 Found while planning Phase 6: deleting a chat could leave its text in readable copies or exports, skip

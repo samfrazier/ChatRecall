@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The memory logic for Python: recall ranking, saved packages and memory packages. `chatrecall.recall`,
 //! `chatrecall.packages` and `chatrecall.context` are thin wrappers around these.
 

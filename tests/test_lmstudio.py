@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The LM Studio importer, against synthetic fixtures shaped like LM Studio 0.4.26's files."""
 
 from __future__ import annotations

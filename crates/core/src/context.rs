@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Memory packages: the most relevant parts of saved chats on one topic, within a size budget.
 //!
 //! Used by the `recall_context` tool and `chatrecall context`. Built with the same rules as search (`recall`):

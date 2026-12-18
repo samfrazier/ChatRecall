@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Keyword search over archived messages (SQLite FTS5, ranked with BM25).
 
 The work is done by the Rust core (``crates/core/src/search.rs``).

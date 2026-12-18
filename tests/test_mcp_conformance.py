@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Drive our server with the official MCP client (`pip install mcp`), as a real stdio subprocess.
 
 The SDK is a test-only dependency: ChatRecall itself never imports it. Skipped when it isn't installed.

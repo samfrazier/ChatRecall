@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Opening the archive and keeping its schema up to date.
 
 The work is done by the Rust core (``crates/core/src/database.rs``), with the SQLite bundled into it: every
