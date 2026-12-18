@@ -501,7 +501,27 @@ switching to Remote offers to erase the device's copy, and switching to Own copy
 - **Port — the core to Rust:** steps R0–R8 above
 - **Step 1 — Finish Phase 6 for the hub, in Rust:** Step E (data folder and `move`) done here (2026-12-18); Step D (the hub service, macOS) and Step F (the hub check) are built in Frazy, with Remote mode (see Decisions)
 - **Step 2 — Sync-ready storage:** schema change for device IDs, the change log and deletion records, on the current archive.
-  No syncing yet. Useful on its own: the log makes "what changed since…" cheap
+  No syncing yet. Useful on its own: the log makes "what changed since…" cheap.
+  **Built (2026-12-18), schema v7:**
+  - **Device ID:** made once per archive (`settings.device_id`); `move` keeps it. A backup copied to a second machine
+    carries the same ID, which pairing (Step 4) must catch
+  - **uids:** every chat, message and memory package has a random `uid` (the same on every device, unlike the numbered
+    IDs) and records the `device` that made it. Existing items get one in the upgrade
+  - **The change log** (`changes`): order number, device, time, kind (chat / message / package), uid, the chat's uid,
+    and added / edited / deleted. IDs and times only, never text, so deleting still erases. Database triggers write it,
+    so no write path can skip it. Not logged: when a chat was last read, and whether its file is still in its app
+    (this device's own bookkeeping). A deleted chat is one row (its messages go with it). The log starts at the
+    upgrade (what was there before isn't written into it) and is never cleaned up yet (Step 5)
+  - **Deletion records:** a deleted chat or package leaves a "deleted" row with its uid. `forgotten_chats` still stops
+    a deleted imported chat from being saved again; a restored chat comes back as a new item with a new uid
+  - **`chatrecall changes [--since N] [--json]`:** reads the log, naming items as they are now
+  - **Checked:** an unchanged sync (also `--full`) logs nothing; every write path logs (import, edit in the app,
+    replaced message, delete, mirrored deletion, package save by the user or a model, approve, delete); the log holds no
+    chat text; `move` keeps the device ID and the log. On a copy of a real v6 archive (81 chats, 291 messages): the
+    upgrade takes 7 ms, every table is identical, the file grows from 958 KB to 1.03 MB. A full sync of the real apps
+    into a new archive takes the same time as before (0.16 s) and logs 80 chats and 240 messages
+  - **Left for later:** the "sensitive" marker for defender facts waits for the defender's design; the conflict rule
+    and log cleanup are Step 5
 - **Step 3 — The Mac app:** screens built with Tauri 2 (proposed: web-tech screens around the Rust core, which also run on
   phones and can be served to a phone's browser for Remote mode), chat window, the bundled llama.cpp engine (started and stopped by the app), a small model manager
   (a short list of tested models, downloads from Hugging Face only when the user asks, a check that a model fits in

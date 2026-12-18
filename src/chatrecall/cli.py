@@ -483,6 +483,61 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 0
 
 
+def _change_item(
+    archive: Archive, kind: str, action: str, local_id: int | None, chat_id: int | None, count: int
+) -> str:
+    """What a change (or a run of them) was about, named as it is here now; the log itself holds no text."""
+    if kind == "package":
+        from chatrecall import packages
+
+        if local_id is None:
+            return "a package" if action == "deleted" else "a package that's since been deleted"
+        pkg = packages.get(archive.conn, str(local_id))
+        return f"package {pkg.name!r}" if pkg else f"package {local_id}"
+    if chat_id is None:
+        chat = "a chat" if action == "deleted" else "a chat that's since been deleted"
+    else:
+        conv = archive.get_conversation_by_id(chat_id)
+        chat = f"chat {chat_id} ({_title(conv)})" if conv else f"chat {chat_id}"
+    if kind == "chat":
+        return chat
+    return f"{_plural(count, 'message')} in {chat}"
+
+
+def cmd_changes(args: argparse.Namespace) -> int:
+    with _open(args) as archive:
+        rows = archive.changes(args.since)
+        if args.json:
+            _out(json.dumps([dict(r) for r in rows], ensure_ascii=False, indent=2))
+            return 0
+        _out(f"This device: {archive.device_id()}")
+        if not rows:
+            _out(
+                "No changes since the change log began."
+                if args.since == 0
+                else f"No changes after {args.since}."
+            )
+            return 0
+        # Consecutive message rows for the same chat and action are one line (a sync adds many messages).
+        groups: list[list] = []
+        for r in rows:
+            key = (r["kind"], r["chat"], r["action"], r["device"])
+            if groups and groups[-1][0] == key and r["kind"] == "message":
+                groups[-1][1].append(r)
+            else:
+                groups.append([key, [r]])
+        for (kind, _, action, device), group in groups:
+            first, last = group[0], group[-1]
+            span = f"{first['id']}" if first is last else f"{first['id']}-{last['id']}"
+            what = _change_item(archive, kind, action, first["local_id"], first["chat_id"], len(group))
+            other = "" if device == archive.device_id() else f" (on device {device[:8]})"
+            _out(f"{span:>9}  {_local(first['at'])}  {action} {what}{other}")
+        _out(
+            f"Newest change: {rows[-1]['id']}. `chatrecall changes --since {rows[-1]['id']}` shows what comes after."
+        )
+        return 0
+
+
 def cmd_context(args: argparse.Namespace) -> int:
     from chatrecall import context, where
 
@@ -1086,6 +1141,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--revisions", action="store_true", help="include earlier versions of edited messages")
     p.add_argument("--force", action="store_true", help="overwrite existing files")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("changes", help="what was added, edited or deleted, in order (the change log)")
+    p.add_argument("--since", type=int, default=0, metavar="N", help="only changes after number N")
+    p.add_argument("--json", action="store_true", help="output JSON")
+    p.set_defaults(func=cmd_changes)
 
     p = sub.add_parser("status", help="show where the archive is and what's in it")
     p.set_defaults(func=cmd_status)
