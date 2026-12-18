@@ -42,6 +42,83 @@ pub fn dump(value: &Json) -> String {
     out
 }
 
+/// Plain `json.dumps(value)`: keys in their own order, `", "` and `": "` between items, and every character
+/// outside printable ASCII escaped (`\u00e9`, surrogate pairs above U+FFFF). Saved packages store their
+/// metadata this way.
+pub fn dump_plain(value: &Json) -> String {
+    let mut out = String::new();
+    write_plain(&mut out, value);
+    out
+}
+
+fn write_plain(out: &mut String, value: &Json) {
+    match value {
+        Json::Str(s) => write_str_ascii(out, s),
+        Json::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_plain(out, item);
+            }
+            out.push(']');
+        }
+        Json::Object(items) => {
+            out.push('{');
+            for (i, (k, v)) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_str_ascii(out, k);
+                out.push_str(": ");
+                write_plain(out, v);
+            }
+            out.push('}');
+        }
+        scalar => write_value(out, scalar),
+    }
+}
+
+fn write_str_ascii(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            ' '..='~' => out.push(c),
+            c => {
+                let mut units = [0u16; 2];
+                for u in c.encode_utf16(&mut units) {
+                    let _ = write!(out, "\\u{:04x}", u);
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
+impl Json {
+    /// Python's `bool(value)`.
+    pub fn truthy(&self) -> bool {
+        match self {
+            Json::Null => false,
+            Json::Bool(b) => *b,
+            Json::Int(i) => *i != 0,
+            Json::BigInt(_) => true,
+            Json::Float(f) => *f != 0.0,
+            Json::Str(s) => !s.is_empty(),
+            Json::Array(a) => !a.is_empty(),
+            Json::Object(o) => !o.is_empty(),
+        }
+    }
+}
+
 fn write_value(out: &mut String, value: &Json) {
     match value {
         Json::Null => out.push_str("null"),

@@ -5,6 +5,7 @@
 //! raised as the `sqlite3` module's own exception classes, so `except sqlite3.IntegrityError` still works.
 
 mod archive;
+mod memory;
 mod models;
 mod search;
 
@@ -410,6 +411,18 @@ impl Connection {
         }
     }
 
+    /// Run `f` on the open connection, or report that it's closed. No GIL handling: call inside `py.detach`.
+    pub(crate) fn raw<T>(
+        &self,
+        f: impl FnOnce(&rusqlite::Connection) -> T,
+    ) -> Result<T, PyErrLater> {
+        let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        match guard.as_ref() {
+            Some(conn) => Ok(f(conn)),
+            None => Err(PyErrLater::Closed),
+        }
+    }
+
     pub(crate) fn with<T: Send>(
         &self,
         py: Python<'_>,
@@ -431,15 +444,20 @@ pub(crate) enum PyErrLater {
     Sqlite(rusqlite::Error),
     Core(database::Error),
     Archive(chatrecall_core::archive::Error),
+    Packages(chatrecall_core::packages::Error),
 }
 
 impl PyErrLater {
-    fn into_py(self, py: Python<'_>) -> PyErr {
+    pub(crate) fn into_py(self, py: Python<'_>) -> PyErr {
         match self {
             PyErrLater::Closed => closed(py),
             PyErrLater::Sqlite(e) => to_py_err(py, e),
             PyErrLater::Core(e) => core_err(py, e),
             PyErrLater::Archive(e) => archive::archive_err(py, e),
+            PyErrLater::Packages(e) => match e {
+                chatrecall_core::packages::Error::Sqlite(e) => to_py_err(py, e),
+                other => memory::PackageError::new_err(other.to_string()),
+            },
         }
     }
 }
@@ -644,5 +662,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     archive::register(m)?;
     // Search (R3)
     search::register(m)?;
+    // Memory logic (R4)
+    memory::register(m)?;
     Ok(())
 }
