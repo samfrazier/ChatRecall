@@ -366,6 +366,19 @@ copies of the same logic never live longer than one step. Bindings for Swift and
   random text, all identical. On a copy of the real archive, 518 searches with 7,898 results matched exactly. The one
   expected difference stays as in R0: characters added in Unicode versions newer than Python's count as word characters
 - **R4 — Memory logic:** recall ranking, lookup and incognito rules, context packages, saved packages
+  **R4 results (2026-12-17): done.** `crates/core` now has `recall` (ranking, lookup and current-chat rules, word
+  counts), `packages` (saved packages) and `context` (memory packages), plus `text` (Python's character counting,
+  cutting and whitespace; local-time dates) and plain `json.dumps` output (saved packages store metadata that way). The
+  three Python modules are thin wrappers with the same names, arguments and defaults; `Ranked`, `Package` and
+  `SavedPackage` are Rust classes, the first two with changeable attributes as before. Error messages that quote a name
+  still use Python's `repr`. The Python code is frozen in `tests/reference/` as the specification, and new permanent
+  tests compare against it on randomized archives (long replies, lookup chats, imitated tool calls, a pasted package,
+  incognito chats): every ranking field, every saved-package operation (rows written, labels, error texts) and full
+  memory packages over many topics and budgets, in four time zones. 339 Python and 14 Rust tests pass, the existing
+  ones unchanged. On a copy of the real archive: 104 rankings and 104 memory packages identical, same 39 lookup chats.
+  Found: the core's time library re-reads the time zone about once a second (Python on `tzset()`), so after a
+  time-zone change the dates can lag by up to a second. Known differences, as before: only ASCII digits count as a
+  package number; a non-text `saved_by` (which ChatRecall never writes) is shown as JSON
 - **R5 — Files:** readable copies and export
 - **R6 — Settings and the saver lock**
 - **R7 — Tool definitions:** the tools' names, descriptions and results, as data the app and the MCP server both use

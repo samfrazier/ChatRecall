@@ -5,9 +5,13 @@
 //! SQLite copies in one process release each other's file locks, so nothing else may open the archive.
 
 pub mod archive;
+pub mod context;
 pub mod database;
 pub mod json;
 pub mod models;
+pub mod packages;
+pub mod recall;
 pub mod search;
+pub mod text;
 
 pub use rusqlite;

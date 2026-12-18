@@ -286,3 +286,107 @@ def search(
     exclude_incognito: bool = False,
     limit: int = 20,
 ) -> list[SearchHit]: ...
+
+# ---------------------------------------------------------------------------------------------- memory logic (R4)
+LOOKUP_TOOLS: tuple[str, ...]
+STOPWORDS: frozenset[str]
+PACKAGE_HEADER: str
+DEFAULT_BUDGET: int
+MIN_BUDGET: int
+MAX_BUDGET: int
+ROLE_LABELS: dict[str, str]
+MAX_NAME_CHARS: int
+MODEL_MAX_TOKENS: int
+
+class PackageError(Exception): ...
+
+class Ranked:
+    hits: list[SearchHit]
+    match: str | None
+    note: str
+    app: str | None
+    app_fell_back: bool
+    lookups: set[int]
+    collapsed: list[int]
+
+class SavedPackage:
+    id: int
+    name: str
+    key: str
+    body: str
+    topic: str | None
+    origin: str
+    created_at: int
+    updated_at: int
+    approved_at: int | None
+    sources: list[Any]
+    saved_by: Any
+    approved_in_app: bool
+    trusted: bool
+    def label(self) -> str: ...
+
+class Package:
+    topic: str
+    budget: int
+    text: str
+    tokens: int
+    chats: list[int]
+    messages: int
+    left_out: list[int]
+    lookups_left_out: int
+    saved: list[str]
+    empty: bool
+
+def rank(
+    conn: Connection,
+    query: str,
+    *,
+    limit: int,
+    app: str | None = None,
+    created_before: int | None = None,
+    snippet_words: int = 32,
+    originals_only: bool = False,
+) -> Ranked: ...
+def lookup_chat_ids(conn: Connection, ids: Any = None) -> set[int]: ...
+def current_chat_ids(conn: Connection, since: int) -> set[int]: ...
+def chat_word_counts(conn: Connection, words: list[str], chat_ids: Any) -> dict[int, int]: ...
+def meaningful_words(text: str) -> list[str]: ...
+def letter_words(text: str) -> list[str]: ...
+def strip_markup(text: str) -> tuple[str, int]: ...
+def tokens(text: str) -> int: ...
+def package_get(conn: Connection, reference: Any) -> SavedPackage | None: ...
+def package_all(conn: Connection) -> list[SavedPackage]: ...
+def package_save_user(
+    conn: Connection,
+    name: str,
+    body: str,
+    *,
+    topic: str | None = None,
+    sources: list[Any] | None = None,
+    replace: bool = False,
+    now: int | None = None,
+) -> SavedPackage: ...
+def package_save_model(
+    conn: Connection,
+    name: Any,
+    body: Any,
+    *,
+    saved_by: str | None = None,
+    sources: list[Any] | None = None,
+    approved_in_app: bool = False,
+    now: int | None = None,
+) -> tuple[SavedPackage, bool]: ...
+def package_approve(conn: Connection, reference: Any, *, now: int | None = None) -> SavedPackage: ...
+def package_delete(conn: Connection, reference: Any) -> SavedPackage: ...
+def package_for_topic(conn: Connection, topic: str) -> list[SavedPackage]: ...
+def package_normalize(name: str) -> str: ...
+def package_as_dict(pkg: SavedPackage) -> dict[str, Any]: ...
+def build_package(
+    conn: Connection,
+    topic: str,
+    *,
+    budget: Any = None,
+    app: str | None = None,
+    created_before: int | None = None,
+    include_saved: bool = True,
+) -> Package: ...
