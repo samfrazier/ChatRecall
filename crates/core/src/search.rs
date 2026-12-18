@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Keyword search over archived messages (SQLite FTS5, ranked with BM25).
 //!
 //! User text is never passed to FTS5 raw: it's split into words and "quoted phrases", each quoted, so

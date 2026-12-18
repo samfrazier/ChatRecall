@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Phase 5's acceptance criterion, automated: a package for a project spread over several chats in both
 apps fits its budget and carries every decision a model needs to continue the work.
 

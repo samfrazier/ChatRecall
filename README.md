@@ -105,4 +105,10 @@ knowledge base and RAG API for AI agents. ChatRecall is focused on archiving and
 
 ## License
 
-[MIT](LICENSE)
+ChatRecall is free software under the [GNU Affero General Public License, version 3 only](LICENSE)
+(AGPL-3.0-only); see [NOTICE](NOTICE). You may use, change and share it, including commercially, as long as
+what you share (or run for others over a network) stays open source under the same license.
+Commercial licenses without the AGPL's terms are available from the owner on request.
+
+Contributions are welcome under the [Contributor License Agreement](CLA.md); see [CONTRIBUTING](CONTRIBUTING.md).
+The project's names and logos aren't covered by the code license.

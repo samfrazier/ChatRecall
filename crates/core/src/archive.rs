@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The archive: saving chats into SQLite without ever losing what was saved before.
 //!
 //! [`sync_conversation`] is the one write path importers use. Given the *current* state of a chat in its

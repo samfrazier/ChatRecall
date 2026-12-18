@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Generate synthetic chat fixtures that mirror the formats in docs/formats.md.
 
 All content is invented. Re-run to regenerate: python3 scripts/make_fixtures.py

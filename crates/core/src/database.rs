@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Opening the archive and keeping its schema up to date.
 //!
 //! The schema version lives in `PRAGMA user_version`. Each entry in [`MIGRATIONS`] upgrades the archive

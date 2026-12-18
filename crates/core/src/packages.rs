@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Saved memory packages: named, reusable background on a topic, kept in the archive.
 //!
 //! Two kinds, by who wrote them (agreed 2026-11-20, option B):

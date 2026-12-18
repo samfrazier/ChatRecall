@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Memory packages (`recall_context`, `chatrecall context`), with a made-up project spread over chats."""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Only one ChatRecall process saves at a time.
 
 Each chat app starts its own MCP server, and the service may run too; all of them can answer tools, but

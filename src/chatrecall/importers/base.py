@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The sync loop every importer shares, so the safety rules are the same for every chat app.
 
 An importer describes *how to find and read* its app's chats (a :class:`ChatSource`); this module

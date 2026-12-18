@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Memory packages: the most relevant parts of your saved chats on one topic, within a size budget.
 
 The work is done by the Rust core (``crates/core/src/context.rs``). Used by the ``recall_context`` MCP tool

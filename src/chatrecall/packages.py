@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Saved memory packages: named, reusable background on a topic, kept in the archive.
 
 The work is done by the Rust core (``crates/core/src/packages.rs``). Two kinds, by who wrote them (agreed

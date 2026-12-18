@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `chatrecall._core`: the Rust core as a Python module.
 //!
 //! [`Connection`] stands in for `sqlite3.Connection`, covering the part of its API ChatRecall uses, so the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! JSON exactly as ChatRecall's Python code wrote it, so archives stay byte-identical across the port.
 //!
 //! Metadata is stored as `json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`, and

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Jan importer: finding Jan's data, reading threads, and syncing them into the archive."""
 
 from __future__ import annotations

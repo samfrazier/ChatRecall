@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Type information for ``chatrecall._core``, the Rust core (``crates/``), for editors and type checkers.
 
 Keep in step with ``crates/py/src``: ``tests/test_core_stub.py`` fails when a name, attribute or argument

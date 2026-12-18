@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Exporting archived chats as JSON, JSONL or Markdown.
 
 * **JSON**: one document with every chat and its messages, complete enough to re-import later.

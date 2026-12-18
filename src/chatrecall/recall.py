@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """How recall finds and orders past messages, shared by the MCP tools and memory packages.
 
 The work is done by the Rust core (``crates/core/src/recall.rs``). The rules were tuned on real cross-app

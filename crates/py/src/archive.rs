@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The archive's operations for Python. `chatrecall.core.archive.Archive` is a thin wrapper around these.
 //!
 //! Each takes the archive's `clock` (a callable returning Unix milliseconds) where the operation records a

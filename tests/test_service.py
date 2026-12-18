@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """`chatrecall service run`: background saving with no chat app, stopped by the OS's service manager."""
 
 from __future__ import annotations

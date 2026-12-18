@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Check the Jan importer against your real Jan chats, structure only.
 
     python scripts/check_real_jan.py [--jan-dir PATH]

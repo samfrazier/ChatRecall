@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Data shapes passed between importers, the archive and search. All timestamps are Unix milliseconds.
 
 use sha2::{Digest, Sha256};

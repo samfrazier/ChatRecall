@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Saved memory packages: yours come first; a model's wait for your approval (option B)."""
 
 from __future__ import annotations

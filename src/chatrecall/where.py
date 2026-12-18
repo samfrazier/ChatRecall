@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Where ChatRecall keeps your data and where it reads chats from, for `chatrecall where` and `recall_info`.
 
 Read-only: it looks at paths, sizes and counts. It never opens chat text.

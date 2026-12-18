@@ -65,7 +65,7 @@ chatrecall/
 │   └── memory/        retriever.py, embeddings.py, summarizer.py, context.py
 ├── tests/
 ├── docs/              architecture.md, integrations.md, privacy.md
-├── README.md, LICENSE (MIT), pyproject.toml
+├── README.md, LICENSE (AGPL-3.0-only), NOTICE, CLA.md, CONTRIBUTING.md, pyproject.toml
 ```
 
 Tooling: Python 3.11+, pytest + GitHub Actions, Ruff, minimal core dependencies with optional extras.

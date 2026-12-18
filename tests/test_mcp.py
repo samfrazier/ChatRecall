@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The MCP server: protocol handling (both eras), recall_search, the usage log, and real stdio."""
 
 from __future__ import annotations

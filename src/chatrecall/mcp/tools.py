@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The recall tools offered to chat models, written for small local models.
 
 Results are plain readable text (small models handle it better than JSON), capped well below the

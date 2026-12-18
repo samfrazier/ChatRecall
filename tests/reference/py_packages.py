@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """FROZEN REFERENCE (tests only): the Python code before the Rust port (R4), the specification the Rust core
 is tested against. Don't change it; only its imports point at the other reference modules.
 

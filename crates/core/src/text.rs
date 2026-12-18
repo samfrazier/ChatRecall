@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Text handling exactly as the Python code did it: lengths and cuts count characters (code points), and
 //! whitespace is what Python's `str.isspace()` calls whitespace.
 

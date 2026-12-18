@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The MCP protocol over stdio: newline-delimited JSON-RPC 2.0, tools only.
 
 Supports both eras of MCP ("dual-era"):

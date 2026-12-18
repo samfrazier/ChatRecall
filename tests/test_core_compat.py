@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The Rust core must reproduce what the Python code it replaced stored, byte for byte.
 
 Every archive already holds ``content_hash`` values and metadata JSON written by Python. If Rust computed a
