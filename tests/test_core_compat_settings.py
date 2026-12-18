@@ -89,6 +89,8 @@ INTERVALS = [
 ]
 FOLDERS = [*ODD_VALUES, "/abs", "/abs//x/./y/", "//two/slashes", "///three", "relative/x", "~", "~/sub",
            "~//sub/", " /lead", "/trail ", "/ünï/çødé", "C:/win", "C:\\win", "C:/a//b/./c/", "//server/share/x", "\\\\server\\share"]  # fmt: skip
+if os.name == "nt":  # an ill-formed network path there: Python 3.11 refuses it and 3.13 takes it
+    FOLDERS.remove("///three")
 VERSIONS = [*ODD_VALUES, 3, 99, 10**15]
 
 
