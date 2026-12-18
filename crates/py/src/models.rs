@@ -421,6 +421,25 @@ impl StoredConversation {
     }
 }
 
+impl StoredConversation {
+    pub fn to_core(&self, py: Python<'_>) -> PyResult<core::StoredConversation> {
+        Ok(core::StoredConversation {
+            id: self.id,
+            source: self.source.clone(),
+            source_id: self.source_id.clone(),
+            title: self.title.clone(),
+            model: self.model.clone(),
+            system_prompt: self.system_prompt.clone(),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            first_seen_at: self.first_seen_at,
+            last_synced_at: self.last_synced_at,
+            source_deleted_at: self.source_deleted_at,
+            metadata: to_json(self.meta.get(py)?.bind(py))?,
+        })
+    }
+}
+
 impl From<core::StoredConversation> for StoredConversation {
     fn from(c: core::StoredConversation) -> Self {
         StoredConversation {

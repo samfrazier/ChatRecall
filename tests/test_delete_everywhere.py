@@ -5,8 +5,10 @@ the erase step, come back on the next sync, or pass its ID on to another chat.""
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -70,19 +72,32 @@ def test_mirrored_deletions_remove_copies_while_copies_are_off(tmp_path):
     assert len(list(copies.folder_for(db).glob("*/*.md"))) == before - 1
 
 
-def test_a_failing_copy_never_stops_the_erase(env, monkeypatch, capsys):
+@contextlib.contextmanager
+def locked(path: Path):
+    """Make ``path`` impossible to delete, as a program holding it open would: on Windows by keeping it open,
+    elsewhere by making its folder read-only."""
+    if os.name == "nt":
+        with open(path, "rb"):
+            yield
+        return
+    folder = path.parent
+    mode = folder.stat().st_mode
+    folder.chmod(0o500)
+    try:
+        yield
+    finally:
+        folder.chmod(mode)
+
+
+def test_a_failing_copy_never_stops_the_erase(env, capsys):
     copies.turn_on(env.conn, env.copies)
-
-    def locked(*args):
-        raise PermissionError("in use by another program")
-
-    monkeypatch.setattr(copies, "_unlink", locked)
-    assert env("delete", "2", "--yes") == 1  # says so instead of reporting success
-    assert "copy" in capsys.readouterr().err
-    assert env.archive.get_conversation_by_id(2) is None
-    for f in env.db.parent.glob("chatrecall.db*"):
-        assert SECRET.encode() not in f.read_bytes()
-    monkeypatch.undo()
+    copy = next(env.copies.glob("*/*(2).md"))
+    with locked(copy):
+        assert env("delete", "2", "--yes") == 1  # says so instead of reporting success
+        assert "copy" in capsys.readouterr().err
+        assert env.archive.get_conversation_by_id(2) is None
+        for f in env.db.parent.glob("chatrecall.db*"):
+            assert SECRET.encode() not in f.read_bytes()
     copies.prune(env.conn, env.copies)  # retried on the next save
     assert holding_secret(env.root) == []
 

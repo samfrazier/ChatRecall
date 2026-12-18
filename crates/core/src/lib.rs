@@ -6,7 +6,9 @@
 
 pub mod archive;
 pub mod context;
+pub mod copies;
 pub mod database;
+pub mod export;
 pub mod json;
 pub mod models;
 pub mod packages;

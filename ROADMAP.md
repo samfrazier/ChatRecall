@@ -380,6 +380,18 @@ copies of the same logic never live longer than one step. Bindings for Swift and
   time-zone change the dates can lag by up to a second. Known differences, as before: only ASCII digits count as a
   package number; a non-text `saved_by` (which ChatRecall never writes) is shown as JSON
 - **R5 — Files:** readable copies and export
+  **R5 results (2026-12-17): done.** `crates/core` now has `export` (records; JSON, JSONL and Markdown; file names)
+  and `copies` (readable copies: names, writes through a temporary file, refresh, prune, on/off). The JSON writer is one
+  configurable writer for every way the Python code called `json.dumps` (archive, saved packages, JSON and JSONL
+  exports). Copies on Windows keep CRLF line endings, as Python's text-mode writes gave them. `export.py` and
+  `copies.py` are thin wrappers; `leftovers.py` (finding exported files that hold a deleted chat) stays in Python for
+  now. The one test that patched a private function now uses a really locked file (read-only folder; on Windows, the
+  file held open). Compatibility tests against the frozen Python: export records, all formats and file names on
+  randomized chats (every kind of line break, revisions, chats deleted in their app); readable copies on twin
+  archives through on, edits, a rename, a delete, prune and off with remove, with byte-identical folders and
+  bookkeeping. 342 Python and 15 Rust tests pass. Real archive copy: 81 chats exported identically in every format, and
+  81 readable copies byte-identical. Known difference: timestamps after about the year 2100 are exact in the core,
+  where Python's float division could be a millisecond off
 - **R6 — Settings and the saver lock**
 - **R7 — Tool definitions:** the tools' names, descriptions and results, as data the app and the MCP server both use
 - **R8 — Check:** the whole test suite on the Rust core on all 3 OSes; the Python CLI and MCP server run on it against a

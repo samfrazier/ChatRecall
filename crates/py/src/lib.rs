@@ -5,6 +5,7 @@
 //! raised as the `sqlite3` module's own exception classes, so `except sqlite3.IntegrityError` still works.
 
 mod archive;
+mod files;
 mod memory;
 mod models;
 mod search;
@@ -617,6 +618,12 @@ fn migrate(py: Python<'_>, conn: &Connection, migrations: Option<Vec<String>>) -
     })
 }
 
+/// How an app is named for people ("jan" is "Jan").
+#[pyfunction]
+fn app_name(source: &str) -> String {
+    chatrecall_core::text::app_name(source).to_string()
+}
+
 #[pyfunction]
 fn sqlite_version() -> &'static str {
     rusqlite::version()
@@ -664,5 +671,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     search::register(m)?;
     // Memory logic (R4)
     memory::register(m)?;
+    // Files (R5)
+    files::register(m)?;
+    m.add_function(wrap_pyfunction!(app_name, m)?)?;
     Ok(())
 }
