@@ -32,7 +32,12 @@ use crate::search::{self, SearchHit};
 use crate::text::{self, app_name, py_repr};
 
 pub const DEFAULT_MAX_CHARS: i64 = 20_000;
+/// The apps whose chats ChatRecall imports. The tools name them, unless [`Context::apps`] says otherwise.
 pub const APPS: [&str; 2] = ["jan", "lmstudio"];
+/// The source of the chats that the Frazy app writes itself.
+pub const FRAZY: &str = "frazy";
+/// [`Context::apps`] for the tools inside Frazy: its own chats, and those imported into it.
+pub const FRAZY_APPS: [&str; 3] = [FRAZY, "jan", "lmstudio"];
 pub const SEARCH_DEFAULT_LIMIT: i64 = 10;
 pub const SEARCH_MAX_LIMIT: i64 = 50;
 pub const LIST_DEFAULT_LIMIT: i64 = 20;
@@ -91,6 +96,9 @@ pub struct Context {
     pub client: Option<String>,
     /// Allowing recall_save in the app's approval prompt is the user's approval.
     pub trust_saves: bool,
+    /// The apps that the descriptions name and the `app` filter takes: [`APPS`] or [`FRAZY_APPS`]. Chats from any
+    /// other source are found all the same.
+    pub apps: &'static [&'static str],
 }
 
 impl Context {
@@ -105,6 +113,25 @@ impl Context {
             db_path: None,
             client: None,
             trust_saves: false,
+            apps: &APPS,
+        }
+    }
+
+    /// The apps as a description names them ("the Jan app", since a bare "Jan" reads as the month), the last one
+    /// after `and`.
+    fn app_list(&self, and: &str) -> String {
+        let names: Vec<String> = self
+            .apps
+            .iter()
+            .map(|a| match *a {
+                "lmstudio" => app_name(a).to_string(),
+                a => format!("the {} app", app_name(a)),
+            })
+            .collect();
+        match names.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, others)) => format!("{}{and}{last}", others.join(", ")),
+            None => "every app".to_string(),
         }
     }
 
@@ -216,7 +243,7 @@ fn clamp_f(f: f64, lo: i64, hi: i64) -> i64 {
     }
 }
 
-fn app_arg(args: &Json) -> Result<Option<&'static str>> {
+fn app_arg(args: &Json, ctx: &Context) -> Result<Option<&'static str>> {
     let app = get(args, "app");
     if let None | Some(Json::Null) = app {
         return Ok(None);
@@ -230,11 +257,11 @@ fn app_arg(args: &Json) -> Result<Option<&'static str>> {
         Some(Json::Str(s)) => Some(lower(s).replace([' ', '_'], "")),
         _ => None,
     };
-    match key.and_then(|k| APPS.iter().find(|a| **a == k)) {
+    match key.and_then(|k| ctx.apps.iter().find(|a| **a == k)) {
         Some(app) => Ok(Some(app)),
         None => tool_err(format!(
             "`app` must be one of: {} (or leave it out to search all apps).",
-            APPS.join(", ")
+            ctx.apps.join(", ")
         )),
     }
 }
@@ -390,8 +417,10 @@ pub fn description(name: &str, ctx: &Context) -> Option<String> {
                 then += " But when the user gives you NEW information to keep ('remember that the party is on \
                          Saturday'), that's not a search: save it with recall_save.";
             }
-            "Search the user's saved chat history: all their past conversations in the Jan app and LM Studio. \
-             Use it whenever the user refers to anything from before this conversation, for example \
+            format!(
+                "Search the user's saved chat history: all their past conversations in {}. ",
+                ctx.app_list(" and ")
+            ) + "Use it whenever the user refers to anything from before this conversation, for example \
              'what did we decide about…', 'remember when…', 'what did we figure out about…', 'find the chat \
              where…', 'like last time', 'continue / pick up where we left off on…'. Also use it when the user \
              asks about their own plans, choices or ideas as if you should know them, e.g. 'what was I \
@@ -401,7 +430,6 @@ pub fn description(name: &str, ctx: &Context) -> Option<String> {
              Pass a few distinctive keywords (names, topics, technical terms), not a whole sentence. \
              Returns the best-matching messages with chat ID, chat title, app, date, who wrote it, and an \
              excerpt. If nothing is found, try other keywords or synonyms before telling the user."
-                .to_string()
                 + &then
         }
         "recall_list" => {
@@ -410,11 +438,12 @@ pub fn description(name: &str, ctx: &Context) -> Option<String> {
             } else {
                 ""
             };
-            "List the user's saved chats (from the Jan app and LM Studio), most recently active first, with \
-             chat ID, title, app, date and number of messages. Use it when the user asks what they chatted \
+            format!(
+                "List the user's saved chats (from {}), most recently active first, with ",
+                ctx.app_list(" and ")
+            ) + "chat ID, title, app, date and number of messages. Use it when the user asks what they chatted \
              about recently, wants to browse their chats, or names a chat by its title. For finding a topic \
              inside chats, recall_search is usually better."
-                .to_string()
                 + then
         }
         "recall_conversation" => "Read one saved chat in full, by its chat ID (the number shown as 'Chat 12' by \
@@ -423,20 +452,22 @@ pub fn description(name: &str, ctx: &Context) -> Option<String> {
              it left off. Open it yourself when you need it; there's no need to ask the user first. Long \
              chats come in parts; the result says how to get the next part."
             .to_string(),
-        "recall_context" => "Gather background from the user's saved chats (the Jan app and LM Studio) on one \
-             topic: the most relevant parts of their earlier conversations, grouped by chat, within a size \
+        "recall_context" => format!(
+            "Gather background from the user's saved chats ({}) on one ",
+            ctx.app_list(" and ")
+        ) + "topic: the most relevant parts of their earlier conversations, grouped by chat, within a size \
              budget. Use it when the user wants to continue or pick up a past project ('let's keep working \
              on…', 'where were we with…'), asks you to load, bring in or get up to speed on a topic from earlier \
              chats, or when a few search results aren't enough background. Pass the topic as a few keywords \
              (e.g. 'garden watering script'). Then work from it directly: don't ask the user to repeat what it \
-             contains."
-            .to_string(),
-        "recall_info" => "Tell the user where ChatRecall saves their chat history on this computer: the folder \
-             and file, its size, how many chats are saved from each app (the Jan app, LM Studio), where those \
-             chats are read from, and when something was last saved. Use it when the user asks where their \
+             contains.",
+        "recall_info" => format!(
+            "Tell the user where ChatRecall saves their chat history on this computer: the folder \
+             and file, its size, how many chats are saved from each app ({}), where those ",
+            ctx.app_list(", ")
+        ) + "chats are read from, and when something was last saved. Use it when the user asks where their \
              chats, history or memories are stored, how much is saved, or whether their data leaves their \
-             computer. Give them the paths exactly as written."
-            .to_string(),
+             computer. Give them the paths exactly as written.",
         "recall_save" => {
             let approval = if ctx.trust_saves {
                 "The user approves the save in the app's approval prompt."
@@ -513,10 +544,10 @@ fn int_prop(min: i64, max: Option<i64>, description: &str) -> Json {
     obj(items)
 }
 
-fn app_prop() -> Json {
+fn app_prop(ctx: &Context) -> Json {
     obj(vec![
         ("type", s("string")),
-        ("enum", Json::Array(APPS.iter().map(|a| s(a)).collect())),
+        ("enum", Json::Array(ctx.apps.iter().map(|a| s(a)).collect())),
         (
             "description",
             s("Leave this out. Only set it if the user explicitly asks for chats from one app."),
@@ -538,7 +569,7 @@ fn schema_of(properties: Vec<(&str, Json)>, required: &[&str]) -> Json {
 
 const CHAT_ID_HELP: &str = "The chat ID, e.g. 12 for 'Chat 12'.";
 
-pub fn input_schema(name: &str) -> Option<Json> {
+pub fn input_schema(name: &str, ctx: &Context) -> Option<Json> {
     Some(match name {
         "recall_search" => schema_of(
             vec![
@@ -557,7 +588,7 @@ pub fn input_schema(name: &str) -> Option<Json> {
                         &format!("Maximum number of results (default {SEARCH_DEFAULT_LIMIT})."),
                     ),
                 ),
-                ("app", app_prop()),
+                ("app", app_prop(ctx)),
             ],
             &["query"],
         ),
@@ -578,7 +609,7 @@ pub fn input_schema(name: &str) -> Option<Json> {
                         &format!("Maximum number of chats (default {LIST_DEFAULT_LIMIT})."),
                     ),
                 ),
-                ("app", app_prop()),
+                ("app", app_prop(ctx)),
             ],
             &[],
         ),
@@ -702,7 +733,7 @@ pub fn definitions(ctx: &Context) -> Vec<Definition> {
             name,
             title: title_of(name).unwrap_or_default(),
             description: description(name, ctx).unwrap_or_default(),
-            input_schema: input_schema(name).unwrap_or_else(Json::empty_object),
+            input_schema: input_schema(name, ctx).unwrap_or_else(Json::empty_object),
             // recall_save and recall_export write (a package, a new file); the others only read.
             annotations: obj(vec![
                 ("readOnlyHint", Json::Bool(!OPT_IN_TOOLS.contains(name))),
@@ -757,7 +788,7 @@ pub fn prepare(name: &str, args: &Json, ctx: &Context, stats: &mut CallStats) ->
             };
             stats.query_chars = text::len(query) as i64;
             let limit = int_arg(args, "limit", SEARCH_DEFAULT_LIMIT, 1, SEARCH_MAX_LIMIT)?;
-            let app = app_arg(args)?;
+            let app = app_arg(args, ctx)?;
             if search::build_match_query(query, false).is_none() {
                 return tool_err("`query` has no searchable words: use letters or numbers.");
             }
@@ -769,7 +800,7 @@ pub fn prepare(name: &str, args: &Json, ctx: &Context, stats: &mut CallStats) ->
         }
         "recall_list" => {
             let limit = int_arg(args, "limit", LIST_DEFAULT_LIMIT, 1, LIST_MAX_LIMIT)?;
-            let app = app_arg(args)?;
+            let app = app_arg(args, ctx)?;
             let title = str_arg(args, "title")?;
             stats.query_chars = title.as_deref().map(text::len).unwrap_or(0) as i64;
             Ok(Prepared::List { limit, app, title })

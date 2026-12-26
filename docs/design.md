@@ -101,6 +101,12 @@ automatically → ask Jan to recall something whenever you want.
 - **Metadata vs content:** only role, text and thinking define a revision (`content_hash`); position, model and raw
   fields are updated in place.
 - **Chats whose source file disappears** keep everything and get `source_deleted_at`; syncing them again clears it.
+- **Frazy's own chats** have the source `frazy`. The app writes them straight into its archive through the core's
+  `sync_conversation`, with no importer: `source_id` is a random ID of the app's, a message's `key` is `m` and its
+  position, and what is only the app's goes under `frazy` in `metadata` (e.g. `{"frazy": {"stopped": true}}`). The rules
+  for importers hold for it too: a chat in incognito mode is never written, and a reply that used the recall tools names
+  them in `tools_used`, so that it counts as a lookup chat. The archive is the only place these chats are in: deleting one
+  there is deleting it.
 - **Search** covers current message text by default; superseded revisions and thinking text are opt-in.
 - **Safety:** every sync is one transaction; migrations run in a transaction and refuse a newer schema.
 
@@ -133,6 +139,7 @@ automatically → ask Jan to recall something whenever you want.
   we left off", "what did we decide") and tell the model to search before asking the user. Lessons from the
   Step A spike with Jan-v3.5-4B: say "Jan app" (bare "Jan" was read as January), don't wrap matches in brackets
   (models quote them), and if an app filter finds nothing, search all apps (the model set the filter unasked).
+  The descriptions and the `app` filter name Jan and LM Studio; inside Frazy (`FRAZY_APPS`) they name Frazy as well.
   Messages from the last 2 minutes are left out of search, since they're the question being asked.
 - **Lookup chats:** chats in which the model called ChatRecall's tools repeat other chats. Importers keep the
   names of tools a message called (`tools_used`, never inputs or outputs), and the tools label these chats and
