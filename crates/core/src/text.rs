@@ -47,6 +47,7 @@ pub fn local_time(ms: i64, fmt: &str) -> String {
 /// How an app is named for people ("jan" is "Jan").
 pub fn app_name(source: &str) -> &str {
     match source {
+        "frazy" => "Frazy",
         "jan" => "Jan",
         "lmstudio" => "LM Studio",
         other => other,

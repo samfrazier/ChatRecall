@@ -47,6 +47,7 @@ fn context(
         db_path,
         client,
         trust_saves,
+        apps: &core::APPS,
     }
 }
 
@@ -87,7 +88,8 @@ fn tool_description(name: &str, enabled: Vec<String>, trust_saves: bool) -> PyRe
 
 #[pyfunction]
 fn tool_schema(py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
-    let schema = core::input_schema(name)
+    let ctx = context(vec![], false, 0, core::DEFAULT_MAX_CHARS, None, None);
+    let schema = core::input_schema(name, &ctx)
         .ok_or_else(|| PyTypeError::new_err(format!("unknown tool {name}")))?;
     to_py(py, &schema)
 }

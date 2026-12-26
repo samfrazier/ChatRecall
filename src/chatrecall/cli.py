@@ -294,7 +294,8 @@ def cmd_delete(args: argparse.Namespace) -> int:
             if not sys.stdin.isatty():
                 raise CommandError("Deleting needs confirmation: run it in a terminal, or add --yes.")
             print(f"Permanently delete {what} from the archive? This can't be undone.")
-            if conv.source_deleted_at is None:
+            # Frazy's chats live only in the archive.
+            if conv.source_deleted_at is None and conv.source != "frazy":
                 print(
                     f"(It's still in {app_name(conv.source)}. ChatRecall won't save it again unless you restore it.)"
                 )
@@ -1111,7 +1112,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("search", help="keyword search across all archived chats")
     p.add_argument("query", nargs="+", help='words to find; use "quotes" for an exact phrase')
-    p.add_argument("--source", metavar="APP", help="only this app (jan, lmstudio)")
+    p.add_argument("--source", metavar="APP", help="only this app (frazy, jan, lmstudio)")
     p.add_argument("--limit", type=int, default=20, help="maximum results (default 20)")
     p.add_argument("--all-revisions", action="store_true", help="also search earlier versions of messages")
     p.add_argument("--thinking", action="store_true", help="also search the model's reasoning text")
@@ -1119,7 +1120,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_search)
 
     p = sub.add_parser("list", help="list archived chats")
-    p.add_argument("--source", metavar="APP", help="only this app (jan, lmstudio)")
+    p.add_argument("--source", metavar="APP", help="only this app (frazy, jan, lmstudio)")
     p.add_argument("--deleted", action="store_true", help="only chats deleted in their app")
     p.add_argument("--json", action="store_true", help="output JSON")
     p.set_defaults(func=cmd_list)
@@ -1165,7 +1166,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TOKENS",
         help="maximum size in tokens (default 2000; 300 to 8000)",
     )
-    p.add_argument("--app", choices=("jan", "lmstudio"), help="only chats from this app")
+    p.add_argument("--app", choices=("frazy", "jan", "lmstudio"), help="only chats from this app")
     p.add_argument("--copy", action="store_true", help="put it on the clipboard instead of printing it")
     p.set_defaults(func=cmd_context)
 
