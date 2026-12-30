@@ -27,7 +27,7 @@ use crate::json::Json;
 use crate::models::{ConversationSummary, StoredConversation, is_incognito};
 use crate::packages::{self, MODEL_MAX_TOKENS, SavedPackage, tokens};
 use crate::paths::normalize;
-use crate::recall::{self, current_chat_ids, letter_words, lookup_chat_ids, lower};
+use crate::recall::{self, Skip, current_chat_ids, letter_words, lookup_chat_ids, lower};
 use crate::search::{self, SearchHit};
 use crate::text::{self, app_name, py_repr};
 
@@ -44,7 +44,8 @@ pub const LIST_DEFAULT_LIMIT: i64 = 20;
 pub const LIST_MAX_LIMIT: i64 = 100;
 pub const READ_DEFAULT_MESSAGES: i64 = 40;
 pub const READ_MAX_MESSAGES: i64 = 200;
-/// Messages this recent are skipped by search: they're the question being asked right now.
+/// Messages this recent are skipped by search: they're the question being asked right now. Not used when the
+/// chat being asked in is known ([`Context::current_chat`]).
 pub const RECENT_MS: i64 = 120_000;
 
 /// Offered unless the user says otherwise. All of them only read.
@@ -99,12 +100,16 @@ pub struct Context {
     /// The apps that the descriptions name and the `app` filter takes: [`APPS`] or [`FRAZY_APPS`]. Chats from any
     /// other source are found all the same.
     pub apps: &'static [&'static str],
+    /// The chat being asked in (its archive ID), if the caller knows it: all of it is left out of recall, since the
+    /// model can see it already. None: whatever was written in the last [`RECENT_MS`] is taken for the question.
+    pub current_chat: Option<i64>,
 }
 
 impl Context {
-    /// The tools in `enabled` are on; `now_ms` is the time of the call in Unix milliseconds. It decides which chat
-    /// counts as the question being asked right now (left out of recall), so it must be the real time of the call:
-    /// make a new context per call, or set `now_ms` before each one.
+    /// The tools in `enabled` are on; `now_ms` is the time of the call in Unix milliseconds. Unless
+    /// `current_chat` is set, it decides which chat counts as the question being asked right now (left out of
+    /// recall), so it must be the real time of the call: make a new context per call, or set `now_ms` before each
+    /// one.
     pub fn new(enabled: &[&str], now_ms: i64) -> Self {
         Context {
             enabled: enabled.iter().map(|s| s.to_string()).collect(),
@@ -114,6 +119,21 @@ impl Context {
             client: None,
             trust_saves: false,
             apps: &APPS,
+            current_chat: None,
+        }
+    }
+
+    /// What a search leaves out: the chat being asked in, or the newest messages if that isn't known.
+    fn skip(&self) -> Skip {
+        self.current_chat
+            .map_or(Skip::Since(self.now_ms - RECENT_MS), Skip::Chat)
+    }
+
+    /// The chats being asked in right now.
+    fn current_chats(&self, conn: &Connection) -> rusqlite::Result<BTreeSet<i64>> {
+        match self.current_chat {
+            Some(id) => Ok(BTreeSet::from([id])),
+            None => current_chat_ids(conn, self.now_ms - RECENT_MS),
         }
     }
 
@@ -958,14 +978,7 @@ fn run_into(
         }
         Prepared::Context { topic, budget } => {
             // Skip the question being asked right now, as search does.
-            let pkg = context::build_package(
-                conn,
-                &topic,
-                budget,
-                None,
-                Some(ctx.now_ms - RECENT_MS),
-                true,
-            )?;
+            let pkg = context::build_package(conn, &topic, budget, None, ctx.skip(), true)?;
             stats.results = pkg.chats.len() as i64;
             if pkg.empty() {
                 return Ok(pkg.text);
@@ -1031,15 +1044,7 @@ fn search_run(
     found: &mut Found,
 ) -> Result<String> {
     // Skip the question the user is asking right now (it's saved before the model searches).
-    let r = recall::rank(
-        conn,
-        query,
-        limit,
-        app,
-        Some(ctx.now_ms - RECENT_MS),
-        32,
-        false,
-    )?;
+    let r = recall::rank(conn, query, limit, app, ctx.skip(), 32, false)?;
     stats.match_ = r.match_.clone();
     let scope = r
         .app
@@ -1111,7 +1116,7 @@ fn list_run(
     found: &mut Found,
 ) -> Result<String> {
     // The chat being asked in isn't a past chat.
-    let current = current_chat_ids(conn, ctx.now_ms - RECENT_MS)?;
+    let current = ctx.current_chats(conn)?;
     let mut summaries: Vec<_> = archive::summaries(conn, app, false)?
         .into_iter()
         .filter(|s| {
@@ -1252,6 +1257,12 @@ fn conversation_run(
         return tool_err(format!(
             "Chat {shown_id} is in local incognito mode: the user chose to keep it saved but out of recall, so its \
              content isn't available. Don't guess what it says."
+        ));
+    }
+    if ctx.current_chat == Some(conv.id) {
+        return tool_err(format!(
+            "Chat {shown_id} is the conversation happening right now, not an earlier chat. To find an earlier chat, \
+             use recall_search."
         ));
     }
     *found = Found::Chat(conv.id);
@@ -1461,7 +1472,7 @@ fn export_run(
         return tool_err("ChatRecall can't tell where its data folder is from here.");
     };
     let conv = find_chat(conn, ctx, id, shown_id)?;
-    if current_chat_ids(conn, ctx.now_ms - RECENT_MS)?.contains(&conv.id) {
+    if ctx.current_chats(conn)?.contains(&conv.id) {
         return tool_err(format!(
             "Chat {shown_id} is the conversation happening right now, not an earlier chat, so it isn't exported. \
              If the user asked for an earlier chat, find it with recall_search or recall_list; if none \

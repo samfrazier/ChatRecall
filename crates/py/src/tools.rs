@@ -48,6 +48,7 @@ fn context(
         client,
         trust_saves,
         apps: &core::APPS,
+        current_chat: None,
     }
 }
 

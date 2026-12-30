@@ -167,7 +167,7 @@ pub fn rank(
             &query,
             limit,
             app.as_deref(),
-            created_before,
+            created_before.into(),
             snippet_words,
             originals_only,
         )
@@ -634,7 +634,7 @@ pub fn build_package(
                 &topic,
                 budget,
                 app.as_deref(),
-                created_before,
+                created_before.into(),
                 include_saved,
             )
         })

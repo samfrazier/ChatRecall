@@ -69,6 +69,7 @@ pub fn search(
         snippet_words,
         marks,
         created_before,
+        except_chat: None,
         exclude_incognito,
         limit,
     };
