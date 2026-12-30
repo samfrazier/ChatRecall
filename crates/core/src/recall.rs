@@ -7,6 +7,8 @@
 //! 3. then other chats' messages with some of the words, in relevance order.
 //!
 //! Lookup chats (where ChatRecall's own tools were used) repeat other chats, so original chats come first.
+//! In Frazy's own chats that goes for single replies, not whole chats: a reply that looked something up is left out,
+//! and the question it answered comes last. The rest of the chat is found like any other.
 //! Chats in local incognito mode are never returned.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -17,6 +19,7 @@ use rusqlite::{Connection, types::Value};
 
 use crate::search::{self, SearchHit};
 use crate::text;
+use crate::tools::FRAZY;
 
 /// Tools whose use makes a chat a "lookup chat" (its answers repeat other chats). Not recall_info.
 pub const LOOKUP_TOOLS: [&str; 4] = [
@@ -94,9 +97,69 @@ fn in_list(n: usize) -> String {
     vec!["?"; n].join(", ")
 }
 
+/// A condition for a reply `m` that imitated a recall tool call in its text, with its parameters.
+fn imitation_sql(m: &str) -> (String, Vec<Value>) {
+    let mut likes = Vec::new();
+    let mut params = Vec::new();
+    for tool in LOOKUP_TOOLS {
+        for pattern in IMITATION_PATTERNS {
+            likes.push(format!("{m}.content LIKE ? ESCAPE '\\'"));
+            params.push(Value::Text(format!(
+                "%{}%",
+                like_escape_underscore(&pattern.replace("{t}", tool))
+            )));
+        }
+    }
+    (likes.join(" OR "), params)
+}
+
+/// A condition for a message `m` that is a reply in one of Frazy's own chats (`c`) which called a recall tool or
+/// imitated such a call, with its parameters. It repeats other chats.
+pub(crate) fn lookup_reply_sql(m: &str, c: &str) -> (String, Vec<Value>) {
+    let (likes, imitations) = imitation_sql(m);
+    let mut params: Vec<Value> = LOOKUP_TOOLS
+        .iter()
+        .map(|t| Value::Text((*t).into()))
+        .collect();
+    params.extend(imitations);
+    let sql = format!(
+        "({c}.source = '{FRAZY}' AND {m}.role = 'assistant' AND (EXISTS (SELECT 1 FROM \
+         json_each({m}.metadata, '$.tools_used') t WHERE t.value IN ({})) OR {likes}))",
+        in_list(LOOKUP_TOOLS.len())
+    );
+    (sql, params)
+}
+
+/// Which of these messages are questions that Frazy looked up: the user's messages right before such a reply. They
+/// match the same words as the original chats, and say less.
+fn looked_up_questions(conn: &Connection, hits: &[SearchHit]) -> rusqlite::Result<HashSet<i64>> {
+    let ids: Vec<Value> = hits
+        .iter()
+        .filter(|h| h.source == FRAZY && h.role == "user")
+        .map(|h| Value::Integer(h.message_id))
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let (looked_up, mut params) = lookup_reply_sql("r", "c");
+    let sql = format!(
+        "SELECT q.id FROM messages q JOIN conversations c ON c.id = q.conversation_id \
+         JOIN messages r ON r.conversation_id = q.conversation_id AND r.superseded_at IS NULL \
+         AND r.position = (SELECT MIN(p.position) FROM messages p WHERE p.conversation_id = q.conversation_id \
+         AND p.superseded_at IS NULL AND p.position > q.position) \
+         WHERE {looked_up} AND q.id IN ({})",
+        in_list(ids.len())
+    );
+    params.extend(ids);
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| r.get(0))?;
+    rows.collect()
+}
+
 /// Which of these chats (or all, if `ids` is None) are lookup chats: a reply called one of ChatRecall's recall
 /// tools or imitated such a call in its text, or a memory package was pasted in. Importers record tool names
-/// (never inputs or outputs) in message metadata as `tools_used`.
+/// (never inputs or outputs) in message metadata as `tools_used`. Never Frazy's own chats: one goes on about many
+/// things, so only its replies that looked something up are left out (`lookup_reply_sql`).
 pub fn lookup_chat_ids(
     conn: &Connection,
     ids: Option<&BTreeSet<i64>>,
@@ -111,26 +174,18 @@ pub fn lookup_chat_ids(
          WHERE m.superseded_at IS NULL AND t.value IN ({})",
         in_list(LOOKUP_TOOLS.len())
     );
-    let mut likes = Vec::new();
-    let mut imitation_params = Vec::new();
-    for tool in LOOKUP_TOOLS {
-        for pattern in IMITATION_PATTERNS {
-            likes.push("m.content LIKE ? ESCAPE '\\'");
-            imitation_params.push(Value::Text(format!(
-                "%{}%",
-                like_escape_underscore(&pattern.replace("{t}", tool))
-            )));
-        }
-    }
+    let (likes, imitation_params) = imitation_sql("m");
     let imitated = format!(
-        "SELECT m.conversation_id FROM messages m WHERE m.superseded_at IS NULL AND m.role = 'assistant' AND ({})",
-        likes.join(" OR ")
+        "SELECT m.conversation_id FROM messages m WHERE m.superseded_at IS NULL AND m.role = 'assistant' AND ({likes})"
     );
     let in_ids = ids
         .map(|ids| format!(" AND m.conversation_id IN ({})", in_list(ids.len())))
         .unwrap_or_default();
     let pasted = "SELECT m.conversation_id FROM messages m WHERE m.superseded_at IS NULL AND m.content LIKE ? ESCAPE '\\'";
-    let sql = format!("{called}{in_ids} UNION {imitated}{in_ids} UNION {pasted}{in_ids}");
+    let sql = format!(
+        "SELECT id FROM conversations WHERE source <> '{FRAZY}' AND id IN \
+         ({called}{in_ids} UNION {imitated}{in_ids} UNION {pasted}{in_ids})"
+    );
     let id_params: Vec<Value> = ids
         .map(|ids| ids.iter().map(|i| Value::Integer(*i)).collect())
         .unwrap_or_default();
@@ -290,6 +345,7 @@ pub fn rank(
                 created_before,
                 except_chat,
                 exclude_incognito: true,
+                exclude_lookup_replies: true,
                 limit: (limit * 4).max(40), // a pool to group by chat and drop lookups from, then cut
                 ..Default::default()
             },
@@ -421,8 +477,12 @@ pub fn rank(
     }
     let in_hits = cids(&hits);
     out.lookups = lookups.intersection(&in_hits).copied().collect();
+    let asked = looked_up_questions(conn, &hits)?;
+    let (asked, hits): (Vec<SearchHit>, Vec<SearchHit>) = hits
+        .into_iter()
+        .partition(|h| asked.contains(&h.message_id));
     // Order: messages with all the words (each chat's best first), then more from those same chats, then other
-    // chats' messages with some of the words.
+    // chats' messages with some of the words. Questions that were looked up come last.
     let full: Vec<SearchHit> = hits
         .iter()
         .filter(|h| !partial.contains(&h.message_id))
@@ -443,6 +503,7 @@ pub fn rank(
         .into_iter()
         .chain(more_same)
         .chain(others)
+        .chain(asked)
         .collect();
     out.hits = python_cut(ordered, limit);
     Ok(out)

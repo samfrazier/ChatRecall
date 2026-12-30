@@ -71,6 +71,7 @@ pub fn search(
         created_before,
         except_chat: None,
         exclude_incognito,
+        exclude_lookup_replies: false,
         limit,
     };
     let hits = conn.with(py, move |c| {
