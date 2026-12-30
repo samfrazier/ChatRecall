@@ -105,8 +105,8 @@ automatically → ask Jan to recall something whenever you want.
   `sync_conversation`, with no importer: `source_id` is a random ID of the app's, a message's `key` is `m` and its
   position, and what is only the app's goes under `frazy` in `metadata` (e.g. `{"frazy": {"stopped": true}}`). The rules
   for importers hold for it too: a chat in incognito mode is never written, and a reply that used the recall tools names
-  them in `tools_used`, so that it counts as a lookup chat. The archive is the only place these chats are in: deleting one
-  there is deleting it.
+  them in `tools_used`, so that recall leaves that reply out (not the whole chat, see "Lookup chats" below). The archive
+  is the only place these chats are in: deleting one there is deleting it.
 - **Search** covers current message text by default; superseded revisions and thinking text are opt-in.
 - **Safety:** every sync is one transaction; migrations run in a transaction and refuse a newer schema.
 
@@ -185,6 +185,8 @@ automatically → ask Jan to recall something whenever you want.
   - **Lookup chats** (where ChatRecall's tools were used) repeat other chats word for word and have tempting titles.
     When any original chat matches, lookups are only **named in one line**, not listed; they're listed (labeled)
     only when nothing else matches. If only lookups contain all the words, originals with some of them come first
+  - **Frazy's own chats** are never lookup chats: with recall built in, one lookup would hide everything else decided in
+    a long chat. Only the replies that looked something up are left out, and the questions they answered come last
   - The candidate pool is at least 40 messages, so grouping and dropping lookups still leaves enough
 
 ## Memory packages and privacy controls (Phase 5)

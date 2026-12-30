@@ -12,6 +12,7 @@ use regex::Regex;
 use rusqlite::{Connection, types::Value};
 
 use crate::models::incognito_sql_template;
+use crate::recall::lookup_reply_sql;
 
 /// A "word" is what Python's `\w` matched: letters, numbers and `_` (R0: Rust's own `\w` also takes
 /// combining marks and connector punctuation, and misses characters like `²` or `½`).
@@ -60,6 +61,8 @@ pub struct Options {
     /// Leave out this chat (its archive ID).
     pub except_chat: Option<i64>,
     pub exclude_incognito: bool,
+    /// Leave out the replies in Frazy's own chats that looked something up: they repeat other chats.
+    pub exclude_lookup_replies: bool,
     pub limit: i64,
 }
 
@@ -76,6 +79,7 @@ impl Default for Options {
             created_before: None,
             except_chat: None,
             exclude_incognito: false,
+            exclude_lookup_replies: false,
             limit: 20,
         }
     }
@@ -146,6 +150,11 @@ pub fn search(conn: &Connection, text: &str, o: &Options) -> rusqlite::Result<Ve
             "AND NOT {}",
             incognito_sql_template().replace("{t}", "c.title")
         ));
+    }
+    if o.exclude_lookup_replies {
+        let (looked_up, tools) = lookup_reply_sql("m", "c");
+        sql.push(format!("AND NOT {looked_up}"));
+        params.extend(tools);
     }
     if let Some(source) = &o.source {
         sql.push("AND c.source = ?".into());
