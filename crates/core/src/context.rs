@@ -19,7 +19,7 @@ use rusqlite::Connection;
 use crate::archive;
 use crate::models::{StoredConversation, StoredMessage};
 use crate::packages::{self, SavedPackage, tokens};
-use crate::recall::{self, PACKAGE_HEADER, lower, meaningful_words};
+use crate::recall::{self, PACKAGE_HEADER, Skip, lower, meaningful_words};
 use crate::text;
 
 pub const DEFAULT_BUDGET: i64 = 2_000;
@@ -148,11 +148,11 @@ pub fn build_package(
     topic: &str,
     budget: i64,
     app: Option<&str>,
-    created_before: Option<i64>,
+    skip: Skip,
     include_saved: bool,
 ) -> Result<Package, Error> {
     let budget = budget.clamp(MIN_BUDGET, MAX_BUDGET);
-    let mut r = recall::rank(conn, topic, 80, app, created_before, 32, true)?;
+    let mut r = recall::rank(conn, topic, 80, app, skip, 32, true)?;
     let mut words: Vec<String> = Vec::new();
     for w in meaningful_words(topic) {
         let w = lower(w);

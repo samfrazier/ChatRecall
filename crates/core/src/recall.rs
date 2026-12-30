@@ -151,6 +151,22 @@ pub fn lookup_chat_ids(
     rows.collect()
 }
 
+/// What recall leaves out, so that a question doesn't find itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Skip {
+    Nothing,
+    /// Messages from this time (ms) on: a guess, for callers that can't tell which chat is being asked in.
+    Since(i64),
+    /// The chat being asked in (its archive ID), old messages and all. Other chats are found however new they are.
+    Chat(i64),
+}
+
+impl From<Option<i64>> for Skip {
+    fn from(created_before: Option<i64>) -> Self {
+        created_before.map_or(Skip::Nothing, Skip::Since)
+    }
+}
+
 /// Chats that are probably being asked in right now. The apps save the question before the model calls a tool,
 /// and Jan titles a new chat after it, so "give me my garden chat" would otherwise find itself.
 pub fn current_chat_ids(conn: &Connection, since: i64) -> rusqlite::Result<BTreeSet<i64>> {
@@ -253,10 +269,15 @@ pub fn rank(
     query: &str,
     limit: i64,
     app: Option<&str>,
-    created_before: Option<i64>,
+    skip: Skip,
     snippet_words: i64,
     originals_only: bool,
 ) -> rusqlite::Result<Ranked> {
+    let (created_before, except_chat) = match skip {
+        Skip::Nothing => (None, None),
+        Skip::Since(ms) => (Some(ms), None),
+        Skip::Chat(id) => (None, Some(id)),
+    };
     let run = |text: &str, any_words: bool, source: Option<&str>| {
         search::search(
             conn,
@@ -267,6 +288,7 @@ pub fn rank(
                 snippet_words,
                 marks: (String::new(), String::new()),
                 created_before,
+                except_chat,
                 exclude_incognito: true,
                 limit: (limit * 4).max(40), // a pool to group by chat and drop lookups from, then cut
                 ..Default::default()

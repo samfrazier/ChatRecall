@@ -57,6 +57,8 @@ pub struct Options {
     pub snippet_words: i64,
     pub marks: (String, String),
     pub created_before: Option<i64>,
+    /// Leave out this chat (its archive ID).
+    pub except_chat: Option<i64>,
     pub exclude_incognito: bool,
     pub limit: i64,
 }
@@ -72,6 +74,7 @@ impl Default for Options {
             snippet_words: 16,
             marks: ("[".into(), "]".into()),
             created_before: None,
+            except_chat: None,
             exclude_incognito: false,
             limit: 20,
         }
@@ -105,8 +108,9 @@ pub struct SearchHit {
 /// opt-in. `marks` surround matched words in snippets. `created_before` (ms) skips messages created at or
 /// after that time: the question being asked right now. Messages with no time of their own (LM Studio) are
 /// skipped only if they're a user message that ChatRecall first saw after that time *and* is still the last
-/// message of its chat (a question with no reply yet). `exclude_incognito` leaves out chats in local
-/// incognito mode (the recall tools do; the user's own CLI search doesn't).
+/// message of its chat (a question with no reply yet). `except_chat` leaves out one chat.
+/// `exclude_incognito` leaves out chats in local incognito mode (the recall tools do; the user's own CLI search
+/// doesn't).
 pub fn search(conn: &Connection, text: &str, o: &Options) -> rusqlite::Result<Vec<SearchHit>> {
     let Some(query) = build_match_query(text, o.any_words) else {
         return Ok(Vec::new());
@@ -156,6 +160,10 @@ pub fn search(conn: &Connection, text: &str, o: &Options) -> rusqlite::Result<Ve
         );
         params.push(Value::Integer(before));
         params.push(Value::Integer(before));
+    }
+    if let Some(id) = o.except_chat {
+        sql.push("AND m.conversation_id <> ?".into());
+        params.push(Value::Integer(id));
     }
     if let Some(id) = o.conversation_id {
         sql.push("AND m.conversation_id = ?".into());
